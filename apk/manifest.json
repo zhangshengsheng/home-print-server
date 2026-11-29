@@ -1,9 +1,9 @@
 {
-  "version_code": 15,
-  "version_name": "1.14",
-  "changelog": "- **备份预览改为服务端渲染**：备份文件在 NAS 上走统一预览引擎，App 只拉页面图片，大文件也能秒开\n- 服务端预览不可用时自动回退为下载后本地渲染\n- 版本号升至 v1.14（versionCode 15）",
+  "version_code": 16,
+  "version_name": "1.15",
+  "changelog": "- **界面结构重设计**：底部导航「打印 / 任务 / 设备」三 Tab 一屏直达，不用再回主页绕行\n- 打印 Tab：快捷打印入口（文件 / 文字一键进入对应模式）+ 最近任务卡片，点击直达任务页\n- 任务 Tab：可见期间每 5 秒自动刷新，打印进度实时可见\n- 设备 Tab：打印机状态自动刷新，备份 / 设置 / 应用更新入口收进本页，有新版本时提示\n- 版本号升至 v1.15（versionCode 16）",
   "apk_file": "home-print.apk",
   "published_at": "2026-11-29",
-  "sha256": "842dd92b74f4c254bd1bfdd9842912a463115541f838349cb3f3b502a98821da",
-  "size": 115161
+  "sha256": "bf5c7f3852a782c2de27a73a5b0e79b7084d4f08ddaf2ffefae10fb16454000a",
+  "size": 120457
 }
