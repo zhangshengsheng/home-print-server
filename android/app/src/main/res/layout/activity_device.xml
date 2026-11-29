@@ -1,121 +1,189 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:overScrollMode="never"
+    android:scrollbars="none">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:paddingStart="@dimen/page_pad"
+        android:paddingTop="@dimen/page_pad"
+        android:paddingEnd="@dimen/page_pad"
+        android:paddingBottom="32dp">
 
-        <Button
-            android:id="@+id/btn_refresh"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/refresh" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/HPS.Title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/device_title" />
+
+                <TextView
+                    style="@style/HPS.Subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:text="@string/device_subtitle" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_refresh"
+                style="@style/HPS.Button.Secondary"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:text="@string/refresh"
+                android:textSize="13sp" />
+        </LinearLayout>
 
         <TextView
+            style="@style/HPS.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="打印机列表"
-            android:textStyle="bold"
-            android:textSize="15sp"
-            android:layout_marginTop="20dp" />
-        <TextView
-            android:id="@+id/tv_printers"
+            android:layout_marginTop="22dp"
+            android:layout_marginBottom="10dp"
+            android:text="@string/section_printers" />
+
+        <LinearLayout
+            style="@style/HPS.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/loading"
-            android:textSize="13sp"
-            android:background="#F5F5F5"
-            android:padding="10dp"
-            android:layout_marginTop="6dp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_printers"
+                style="@style/HPS.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/loading"
+                android:textSize="12.5sp" />
+        </LinearLayout>
 
         <TextView
+            style="@style/HPS.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="设备状态（墨量/纸张）"
-            android:textStyle="bold"
-            android:textSize="15sp"
-            android:layout_marginTop="16dp" />
-        <TextView
-            android:id="@+id/tv_meta"
+            android:layout_marginTop="@dimen/gap_lg"
+            android:layout_marginBottom="10dp"
+            android:text="@string/section_status" />
+
+        <LinearLayout
+            style="@style/HPS.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textSize="11sp"
-            android:lineSpacingExtra="2dp"
-            android:layout_marginTop="6dp" />
-        <TextView
-            android:id="@+id/tv_status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/loading"
-            android:textSize="13sp"
-            android:background="#F5F5F5"
-            android:padding="10dp"
-            android:layout_marginTop="6dp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_meta"
+                style="@style/HPS.Caption"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:id="@+id/tv_status"
+                style="@style/HPS.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/loading"
+                android:textSize="12.5sp" />
+        </LinearLayout>
 
         <TextView
+            style="@style/HPS.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/ink_history"
-            android:textStyle="bold"
-            android:textSize="15sp"
-            android:layout_marginTop="16dp" />
-        <TextView
-            android:id="@+id/tv_monitor"
+            android:layout_marginTop="@dimen/gap_lg"
+            android:layout_marginBottom="10dp"
+            android:text="@string/ink_history" />
+
+        <LinearLayout
+            style="@style/HPS.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/loading"
-            android:textSize="13sp"
-            android:background="#F5F5F5"
-            android:padding="10dp"
-            android:layout_marginTop="6dp" />
-        <TextView
-            android:id="@+id/tv_ink_trend"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/loading"
-            android:textSize="12sp"
-            android:fontFamily="monospace"
-            android:background="#F5F5F5"
-            android:padding="10dp"
-            android:layout_marginTop="6dp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_monitor"
+                style="@style/HPS.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/loading"
+                android:textSize="12.5sp" />
+
+            <TextView
+                android:id="@+id/tv_ink_trend"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@color/surface_sunken"
+                android:fontFamily="monospace"
+                android:lineSpacingExtra="3dp"
+                android:padding="10dp"
+                android:text="@string/loading"
+                android:textColor="@color/text_muted"
+                android:textSize="11.5sp" />
+        </LinearLayout>
 
         <TextView
+            style="@style/HPS.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="用量统计（近 30 天）"
-            android:textStyle="bold"
-            android:textSize="15sp"
-            android:layout_marginTop="16dp" />
-        <TextView
-            android:id="@+id/tv_usage"
+            android:layout_marginTop="@dimen/gap_lg"
+            android:layout_marginBottom="10dp"
+            android:text="@string/section_usage" />
+
+        <LinearLayout
+            style="@style/HPS.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/loading"
-            android:textSize="13sp"
-            android:background="#F5F5F5"
-            android:padding="10dp"
-            android:layout_marginTop="6dp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_usage"
+                style="@style/HPS.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/loading"
+                android:textSize="12.5sp" />
+        </LinearLayout>
 
         <TextView
+            style="@style/HPS.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="队列状态"
-            android:textStyle="bold"
-            android:textSize="15sp"
-            android:layout_marginTop="16dp" />
-        <TextView
-            android:id="@+id/tv_queue"
+            android:layout_marginTop="@dimen/gap_lg"
+            android:layout_marginBottom="10dp"
+            android:text="@string/section_queue" />
+
+        <LinearLayout
+            style="@style/HPS.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/loading"
-            android:textSize="13sp"
-            android:background="#F5F5F5"
-            android:padding="10dp"
-            android:layout_marginTop="6dp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_queue"
+                style="@style/HPS.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/loading"
+                android:textSize="12.5sp" />
+        </LinearLayout>
 
     </LinearLayout>
 </ScrollView>

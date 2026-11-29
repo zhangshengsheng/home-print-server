@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="page_pad">20dp</dimen>
+    <dimen name="card_pad">16dp</dimen>
+    <dimen name="card_radius">16dp</dimen>
+    <dimen name="control_radius">12dp</dimen>
+    <dimen name="gap_xs">6dp</dimen>
+    <dimen name="gap_sm">8dp</dimen>
+    <dimen name="gap">12dp</dimen>
+    <dimen name="gap_lg">16dp</dimen>
+    <dimen name="gap_xl">24dp</dimen>
+    <dimen name="icon_box">40dp</dimen>
+    <dimen name="control_min_height">48dp</dimen>
+</resources>

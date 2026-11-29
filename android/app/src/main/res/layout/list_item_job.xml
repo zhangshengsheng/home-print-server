@@ -3,7 +3,9 @@
     android:id="@+id/tv_job"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="12dp"
-    android:textSize="14sp"
-    android:textColor="#333333"
-    android:minHeight="48dp" />
+    android:background="@drawable/bg_card"
+    android:lineSpacingExtra="3dp"
+    android:minHeight="48dp"
+    android:padding="14dp"
+    android:textColor="@color/text"
+    android:textSize="13sp" />

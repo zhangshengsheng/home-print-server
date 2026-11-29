@@ -2,73 +2,313 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:overScrollMode="never"
+    android:scrollbars="none">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="24dp"
-        android:gravity="center_horizontal">
+        android:paddingStart="@dimen/page_pad"
+        android:paddingTop="@dimen/page_pad"
+        android:paddingEnd="@dimen/page_pad"
+        android:paddingBottom="28dp">
 
+        <!-- 顶部品牌区 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_hero"
+            android:orientation="vertical"
+            android:padding="22dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:letterSpacing="-0.02"
+                android:text="@string/app_name"
+                android:textColor="@color/white"
+                android:textSize="25sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:includeFontPadding="false"
+                android:text="@string/app_subtitle"
+                android:textColor="#D6E4FF"
+                android:textSize="12.5sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="#26FFFFFF"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="8dp">
+
+                <View
+                    android:id="@+id/dot_connection"
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:background="@drawable/bg_dot" />
+
+                <TextView
+                    android:id="@+id/tv_connection"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
+                    android:text="未连接"
+                    android:textColor="#EAF1FF"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 快捷操作 -->
         <TextView
+            style="@style/HPS.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textSize="26sp"
-            android:textStyle="bold"
-            android:textColor="#1565C0"
-            android:layout_marginTop="24dp" />
+            android:layout_marginTop="@dimen/gap_xl"
+            android:layout_marginBottom="@dimen/gap"
+            android:text="@string/quick_actions" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/btn_print"
+                style="@style/HPS.Tile"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:layout_width="@dimen/icon_box"
+                    android:layout_height="@dimen/icon_box"
+                    android:background="@drawable/bg_icon_soft">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/print"
+                        android:src="@drawable/ic_print" />
+                </FrameLayout>
+
+                <TextView
+                    style="@style/HPS.TileTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/print" />
+
+                <TextView
+                    style="@style/HPS.TileDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="@string/tile_print_desc" />
+            </LinearLayout>
+
+            <Space
+                android:layout_width="@dimen/gap"
+                android:layout_height="1dp" />
+
+            <LinearLayout
+                android:id="@+id/btn_jobs"
+                style="@style/HPS.Tile"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:layout_width="@dimen/icon_box"
+                    android:layout_height="@dimen/icon_box"
+                    android:background="@drawable/bg_icon_soft">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/jobs"
+                        android:src="@drawable/ic_jobs" />
+                </FrameLayout>
+
+                <TextView
+                    style="@style/HPS.TileTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/jobs" />
+
+                <TextView
+                    style="@style/HPS.TileDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="@string/tile_jobs_desc" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/gap"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/btn_device"
+                style="@style/HPS.Tile"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:layout_width="@dimen/icon_box"
+                    android:layout_height="@dimen/icon_box"
+                    android:background="@drawable/bg_icon_soft">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/device"
+                        android:src="@drawable/ic_device" />
+                </FrameLayout>
+
+                <TextView
+                    style="@style/HPS.TileTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/device" />
+
+                <TextView
+                    style="@style/HPS.TileDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="@string/tile_device_desc" />
+            </LinearLayout>
+
+            <Space
+                android:layout_width="@dimen/gap"
+                android:layout_height="1dp" />
+
+            <LinearLayout
+                android:id="@+id/btn_backups"
+                style="@style/HPS.Tile"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:layout_width="@dimen/icon_box"
+                    android:layout_height="@dimen/icon_box"
+                    android:background="@drawable/bg_icon_soft">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/backups"
+                        android:src="@drawable/ic_backup" />
+                </FrameLayout>
+
+                <TextView
+                    style="@style/HPS.TileTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/backups" />
+
+                <TextView
+                    style="@style/HPS.TileDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="@string/tile_backup_desc" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 更多 -->
+        <TextView
+            style="@style/HPS.Section"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/gap_xl"
+            android:layout_marginBottom="@dimen/gap"
+            android:text="@string/more" />
+
+        <LinearLayout
+            android:id="@+id/btn_settings"
+            style="@style/HPS.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <FrameLayout
+                android:layout_width="@dimen/icon_box"
+                android:layout_height="@dimen/icon_box"
+                android:background="@drawable/bg_icon_soft">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@string/settings"
+                    android:src="@drawable/ic_settings" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/HPS.TileTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings" />
+
+                <TextView
+                    style="@style/HPS.TileDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="@string/settings_desc" />
+            </LinearLayout>
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/tv_connection"
+            style="@style/HPS.Caption"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="未连接"
+            android:layout_marginTop="@dimen/gap_xl"
             android:gravity="center"
-            android:textSize="13sp"
-            android:textColor="#666666"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="28dp" />
-
-        <Button
-            android:id="@+id/btn_print"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/print"
-            android:textSize="16sp" />
-
-        <Button
-            android:id="@+id/btn_jobs"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/jobs"
-            android:textSize="16sp"
-            android:layout_marginTop="12dp" />
-
-        <Button
-            android:id="@+id/btn_device"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/device"
-            android:textSize="16sp"
-            android:layout_marginTop="12dp" />
-
-        <Button
-            android:id="@+id/btn_backups"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/backups"
-            android:textSize="16sp"
-            android:layout_marginTop="12dp" />
-
-        <Button
-            android:id="@+id/btn_settings"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/settings"
-            android:textSize="16sp"
-            android:layout_marginTop="12dp" />
+            android:text="@string/footer_hint" />
 
     </LinearLayout>
 </ScrollView>

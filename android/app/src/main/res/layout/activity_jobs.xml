@@ -3,51 +3,96 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingStart="@dimen/page_pad"
+    android:paddingTop="@dimen/page_pad"
+    android:paddingEnd="@dimen/page_pad"
+    android:paddingBottom="@dimen/page_pad">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
-        <Button
-            android:id="@+id/btn_refresh"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/refresh" />
-        <TextView
-            android:id="@+id/tv_hint"
+
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="点击任务查看详情"
-            android:gravity="center_vertical|end"
-            android:textSize="12sp"
-            android:textColor="#888888" />
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/HPS.Title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/jobs_title" />
+
+            <TextView
+                style="@style/HPS.Subtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="@string/jobs_subtitle" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_refresh"
+            style="@style/HPS.Button.Secondary"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:text="@string/refresh"
+            android:textSize="13sp" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/tv_hint"
+        style="@style/HPS.Caption"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="@string/jobs_detail_hint" />
 
     <ListView
         android:id="@+id/list_jobs"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_marginTop="6dp"
         android:layout_weight="1"
-        android:layout_marginTop="12dp" />
+        android:clipToPadding="false"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="10dp"
+        android:listSelector="@drawable/bg_list_selector"
+        android:paddingBottom="6dp"
+        android:scrollbars="none" />
 
-    <TextView
-        android:id="@+id/tv_detail"
+    <LinearLayout
+        style="@style/HPS.Card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="60dp"
-        android:textSize="13sp"
-        android:textColor="#444444"
-        android:background="#F5F5F5"
-        android:padding="12dp"
-        android:layout_marginTop="12dp" />
+        android:layout_marginTop="10dp"
+        android:orientation="vertical">
+
+        <TextView
+            style="@style/HPS.Section"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="任务详情" />
+
+        <TextView
+            android:id="@+id/tv_detail"
+            style="@style/HPS.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="38dp"
+            android:textSize="12.5sp" />
+    </LinearLayout>
 
     <Button
         android:id="@+id/btn_cancel"
+        style="@style/HPS.Button.Danger"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/cancel_job"
-        android:layout_marginTop="12dp" />
+        android:layout_height="48dp"
+        android:layout_marginTop="@dimen/gap"
+        android:text="@string/cancel_job" />
 
 </LinearLayout>
