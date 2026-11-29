@@ -35,6 +35,11 @@ from worker import WorkerManager
 store = JobStore()
 worker = WorkerManager(store)
 limiter = security.RateLimiter(config.RATE_LIMIT_PER_MINUTE, config.RATE_LIMIT_BURST)
+public_limiter = security.RateLimiter(config.PUBLIC_RATE_LIMIT_PER_MINUTE,
+                                      config.PUBLIC_RATE_LIMIT_BURST)
+login_guard = security.LoginGuard(config.AUTH_FAIL_LIMIT,
+                                  config.AUTH_FAIL_WINDOW_SECONDS,
+                                  config.AUTH_BAN_SECONDS)
 STARTED_AT = time.monotonic()
 _scan_capabilities: dict = {"probed_at": None, "protocols": {}, "note": "尚未探测"}
 _scan_lock = threading.Lock()
@@ -130,6 +135,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        # 安全响应头：防 MIME 嗅探、防点击劫持、防缓存敏感数据
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -138,6 +148,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(body)
 
@@ -159,18 +172,32 @@ class Handler(BaseHTTPRequestHandler):
     def _client_key(self) -> str:
         return self.headers.get("X-API-Key") or self.client_address[0]
 
-    def _authorized(self, query: dict) -> bool:
-        if config.ALLOWED_IPS and self.client_address[0] not in config.ALLOWED_IPS:
+    def _context(self) -> tuple[str, bool]:
+        """返回 (真实客户端 IP, 是否公网)。"""
+        ip = security.client_ip(self.client_address[0], self.headers)
+        return ip, security.is_public_client(ip, self.headers)
+
+    def _authorized(self, query: dict, ip: str, is_public: bool) -> bool:
+        """分层鉴权：公网强制密钥；内网显式网段可免密钥。
+
+        - 带密钥时：一律严格校验，错误密钥直接拒绝（含内网）。
+        - 未带密钥时：仅内网网段豁免；公网一律 401。
+        - 公网禁止 ?key= 传密钥，防止密钥出现在日志/历史/Referer。
+        - ALLOWED_IPS 是全局白名单，最严格。
+        """
+        if config.ALLOWED_IPS and ip not in config.ALLOWED_IPS:
             return False
         supplied = self.headers.get("X-API-Key", "")
-        if not supplied and config.ALLOW_QUERY_KEY:
+        if not supplied and config.ALLOW_QUERY_KEY and not (is_public and config.PUBLIC_DENY_QUERY_KEY):
             supplied = (query.get("key") or [""])[0]
             if supplied:
                 log("警告：使用查询参数传递密钥，建议改用 X-API-Key 请求头")
-        ok = hmac.compare_digest(supplied, config.API_KEY)
-        if not ok and config.API_KEY_PREVIOUS:
-            ok = hmac.compare_digest(supplied, config.API_KEY_PREVIOUS)
-        return ok
+        if supplied:
+            ok = hmac.compare_digest(supplied, config.API_KEY)
+            if not ok and config.API_KEY_PREVIOUS:
+                ok = hmac.compare_digest(supplied, config.API_KEY_PREVIOUS)
+            return ok
+        return not is_public  # 未带密钥：只有内网可豁免
 
     def _body(self) -> dict:
         try:
@@ -190,9 +217,18 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _guard(self, query: dict):
-        if not self._authorized(query):
+        ip, is_public = self._context()
+        # 防爆破：被临时封禁的来源直接 429
+        login_guard.check(ip)
+        if not self._authorized(query, ip, is_public):
+            login_guard.record_failure(ip)
+            log(f"安全：鉴权失败 ip={ip} 公网={is_public} path={self.path}")
             raise unauthorized()
-        limiter.check(self._client_key())
+        login_guard.clear(ip)
+        # 公网使用更严格的独立限流
+        (public_limiter if is_public else limiter).check(self._client_key())
+        self._is_public = is_public
+        self._client_ip = ip
 
     def _handle(self, method: str):
         parsed = urlparse(self.path)
@@ -639,6 +675,9 @@ def main():
     recovery = store.recover_on_startup()
     problems = worker.preflight()
     log(f"服务启动，任务恢复: {recovery}")
+    log(f"鉴权模式：内网免密钥网段={config.LOCAL_NETWORKS or '无(全部需密钥)'}；"
+        f"可信代理={config.TRUSTED_PROXIES or '无'}；公网标记={config.PUBLIC_MARKER or '未启用'}；"
+        f"公网禁止?key={config.PUBLIC_DENY_QUERY_KEY}")
     for p in problems:
         log(f"预检警告: {p}")
     worker.start()

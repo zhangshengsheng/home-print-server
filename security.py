@@ -144,6 +144,8 @@ class RateLimiter:
         self._lock = threading.Lock()
 
     def check(self, key: str):
+        if self.per_minute <= 0:
+            return
         now = time.monotonic()
         with self._lock:
             dq = self._hits[key]
@@ -152,6 +154,143 @@ class RateLimiter:
             if len(dq) >= self.per_minute or (len(dq) >= self.burst and now - (dq[-1] if dq else 0) < 1):
                 raise rate_limited()
             dq.append(now)
+
+
+# ---------------- 内外网分层鉴权（V1.3）----------------
+
+def _parse_networks(values: list[str]) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    nets = []
+    for v in values:
+        try:
+            nets.append(ipaddress.ip_network(v, strict=False))
+        except ValueError:
+            print(f"[SEC] 忽略无效网段配置: {v}", flush=True)
+    return nets
+
+
+def _as_ip(value: str):
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
+
+
+def _ip_in_networks(ip, networks) -> bool:
+    return any(ip in net for net in networks)
+
+
+def client_ip(remote_addr: str, headers) -> str:
+    """解析真实客户端 IP。
+
+    关键点：只有直连来源（remote_addr）命中 TRUSTED_PROXIES 时，才采信转发头。
+    攻击者直连时即便伪造 X-Forwarded-For/X-Real-IP 也无效，因为 remote_addr 不可信。
+    XFF 从右向左跳过可信代理，取最右侧的非可信地址作为真实客户端。
+    """
+    trusted = _parse_networks(config.TRUSTED_PROXIES)
+    direct = _as_ip(remote_addr)
+    if direct is None or not _ip_in_networks(direct, trusted):
+        return remote_addr
+
+    # 直连来源可信：解析 X-Forwarded-For（最多 50 跳，防超长头消耗）
+    xff = str(headers.get("X-Forwarded-For", "") or "")
+    candidates = [c.strip() for c in xff.split(",") if c.strip()][:50]
+    real_ip = None
+    for cand in reversed(candidates):
+        ip = _as_ip(cand)
+        if ip is None:
+            continue
+        if _ip_in_networks(ip, trusted):
+            continue
+        real_ip = str(ip)
+        break
+    if real_ip:
+        return real_ip
+    xreal = str(headers.get("X-Real-IP", "") or "").strip()
+    if _as_ip(xreal):
+        return xreal
+    return remote_addr
+
+
+def _marker_matches(headers) -> bool:
+    """公网标记头是否命中。格式 HeaderName=Value；Value 为空则只要头存在即命中。"""
+    marker = config.PUBLIC_MARKER
+    if not marker or "=" not in marker:
+        return False
+    name, _, value = marker.partition("=")
+    name, value = name.strip(), value.strip()
+    if not name:
+        return False
+    actual = headers.get(name)
+    if actual is None:
+        return False
+    if not value:
+        return True
+    return str(actual).strip().lower() == value.lower()
+
+
+def is_public_client(ip: str, headers) -> bool:
+    """判定请求是否来自公网。默认公网，只有显式命中内网网段才豁免。
+
+    优先级：
+    1. 反向代理注入的公网标记头 → 一定是公网（防止代理后的内网 IP 被误判豁免）
+    2. 命中 LOCAL_NETWORKS → 内网
+    3. 其余一律公网
+    """
+    if _marker_matches(headers):
+        return True
+    parsed = _as_ip(ip)
+    if parsed is None:
+        return True
+    return not _ip_in_networks(parsed, _parse_networks(config.LOCAL_NETWORKS))
+
+
+class LoginGuard:
+    """鉴权失败防爆破：窗口内失败达阈值后临时封禁来源 IP。"""
+    def __init__(self, limit: int, window: int, ban: int):
+        self.limit = limit
+        self.window = window
+        self.ban = ban
+        self._fails: dict[str, deque[float]] = defaultdict(deque)
+        self._banned_until: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._max_ips = 5000
+
+    def check(self, ip: str):
+        if self.limit <= 0:
+            return
+        now = time.monotonic()
+        with self._lock:
+            until = self._banned_until.get(ip, 0)
+            if until > now:
+                raise rate_limited("鉴权失败次数过多，已临时封禁",
+                                   {"retry_after_seconds": int(until - now)})
+            if until and until <= now:
+                self._banned_until.pop(ip, None)
+                self._fails.pop(ip, None)
+
+    def record_failure(self, ip: str):
+        if self.limit <= 0:
+            return
+        now = time.monotonic()
+        with self._lock:
+            dq = self._fails[ip]
+            while dq and dq[0] <= now - self.window:
+                dq.popleft()
+            dq.append(now)
+            if len(dq) >= self.limit:
+                self._banned_until[ip] = now + self.ban
+                dq.clear()
+            # 防止内存无界增长
+            if len(self._fails) > self._max_ips:
+                for old in list(self._fails.keys())[:self._max_ips // 2]:
+                    if old != ip:
+                        self._fails.pop(old, None)
+                        self._banned_until.pop(old, None)
+
+    def clear(self, ip: str):
+        with self._lock:
+            self._fails.pop(ip, None)
+            self._banned_until.pop(ip, None)
 
 
 def check_storage(min_free_mb: float = 50) -> None:

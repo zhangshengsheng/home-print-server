@@ -42,6 +42,34 @@ API_KEY_PREVIOUS = env("API_KEY_PREVIOUS", "").strip()
 ALLOW_QUERY_KEY = env_bool("ALLOW_QUERY_KEY", True)
 ALLOWED_IPS = [x.strip() for x in env("ALLOWED_IPS", "").split(",") if x.strip()]
 
+# ---- 内外网分层鉴权（V1.3）----
+# 设计原则：默认公网、显式放行内网。公网一律强制密钥，内网网段可免密钥。
+# 1) 可信内网网段（CIDR）。来自这些网段的请求可免密钥；多个用逗号分隔。
+#    例：192.0.2.0/24,10.0.0.0/8。留空表示不豁免任何来源（最严格）。
+LOCAL_NETWORKS = [x.strip() for x in env("LOCAL_NETWORKS", "").split(",") if x.strip()]
+
+# 2) 可信反向代理 IP/CIDR。只有直连来源命中这里，才采信 X-Forwarded-For / X-Real-IP。
+#    这是防伪造的关键：攻击者直连时即使伪造 XFF，也不会被信任。
+#    例：127.0.0.1,172.18.0.0/16（docker 网关网段）。留空表示完全不采信转发头。
+TRUSTED_PROXIES = [x.strip() for x in env("TRUSTED_PROXIES", "").split(",") if x.strip()]
+
+# 3) 公网强制标记头。反向代理在把公网请求转发进来时注入该头，服务端看到即判定为公网，
+#    即使来源 IP 属于内网网段也不豁免（防止公网流量经代理后被误判为内网而绕过鉴权）。
+#    格式：HeaderName=Value；留空表示不启用。
+PUBLIC_MARKER = env("PUBLIC_MARKER", "").strip()
+
+# 4) 公网请求是否禁止 ?key= 传密钥（即使 ALLOW_QUERY_KEY=true）。公网建议始终 true。
+PUBLIC_DENY_QUERY_KEY = env_bool("PUBLIC_DENY_QUERY_KEY", True)
+
+# 5) 防爆破：同一来源连续鉴权失败达到阈值后临时封禁。
+AUTH_FAIL_LIMIT = env_int("AUTH_FAIL_LIMIT", 10)
+AUTH_FAIL_WINDOW_SECONDS = env_int("AUTH_FAIL_WINDOW_SECONDS", 300)
+AUTH_BAN_SECONDS = env_int("AUTH_BAN_SECONDS", 900)
+
+# 6) 公网专用限流（更严格）；0 表示沿用通用 RATE_LIMIT_PER_MINUTE。
+PUBLIC_RATE_LIMIT_PER_MINUTE = env_int("PUBLIC_RATE_LIMIT_PER_MINUTE", 20)
+PUBLIC_RATE_LIMIT_BURST = env_int("PUBLIC_RATE_LIMIT_BURST", 5)
+
 # ---------------- 服务 ----------------
 LISTEN_HOST = env("LISTEN_HOST", "0.0.0.0")
 LISTEN_PORT = env_int("LISTEN_PORT", 8080)

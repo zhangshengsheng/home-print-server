@@ -21,6 +21,29 @@ services:
       # V1.1 兼容：是否允许 ?key= 传密钥；公网建议设为 false
       ALLOW_QUERY_KEY: "false"
 
+      # ===== 内外网分层鉴权 =====
+      # 内网免密钥网段（CIDR）。来自这些网段且不带密钥的请求直接放行。
+      # 留空=所有请求都必须带密钥（最严格）。按需改成你的内网网段：
+      LOCAL_NETWORKS: "192.0.2.0/24"
+      # 可信反向代理 IP/CIDR。只有直连来源命中这里，服务端才采信
+      # X-Forwarded-For / X-Real-IP 判断真实来源；直连公网时留空即可，
+      # 攻击者伪造 XFF 也不会被采信。
+      # 若前面挂了 Nginx/Caddy 反代，填反代容器 IP 或 127.0.0.1。
+      TRUSTED_PROXIES: ""
+      # 公网标记头：反代把公网请求转发进来时注入，例如 "X-Forwarded-Proto=https"。
+      # 命中即判定公网、强制密钥，即使来源 IP 在内网网段也不豁免。
+      # 直连端口转发场景留空；挂反代时建议启用。
+      PUBLIC_MARKER: ""
+      # 公网请求禁止用 ?key= 传密钥（防密钥泄露到日志/浏览器历史）
+      PUBLIC_DENY_QUERY_KEY: "true"
+      # 防爆破：300 秒窗口内鉴权失败 10 次，封禁 900 秒
+      AUTH_FAIL_LIMIT: "10"
+      AUTH_FAIL_WINDOW_SECONDS: "300"
+      AUTH_BAN_SECONDS: "900"
+      # 公网独立限流（比内网更严格）；0 表示沿用通用限流
+      PUBLIC_RATE_LIMIT_PER_MINUTE: "20"
+      PUBLIC_RATE_LIMIT_BURST: "5"
+
       # CUPS 队列名与打印机地址
       PRINTER_NAME: "homeprinter"
       PRINTER_URI: "ipp://192.0.2.127:631/ipp/print"

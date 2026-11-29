@@ -221,16 +221,108 @@ curl -X POST http://NAS的IP:28090/api/print \
 
 ---
 
-## 四、外网访问与安全建议
+## 四、内外网分层安全（重点）
 
-最简要方式：路由器把 WAN 端口 28090 转发到 NAS 的 28090。
+需求：**内网免验证、公网强制验证、且公网不可被攻击**。这三者要同时成立，关键在于"如何正确区分公网与内网请求"——直接看 IP 是否私网是**错误且危险**的：公网请求经反向代理/内网穿透进来后，源 IP 常变成 `127.0.0.1` 或代理容器 IP（都是内网地址），会被误判为内网而绕过验证；攻击者还能伪造 `X-Forwarded-For` 冒充内网。
 
-**更推荐**用 Cloudflare Tunnel 或飞牛自带的内网穿透，不直接暴露端口。公网开放前务必：
+### 4.1 三层判定模型（V1.3）
 
-1. 修改 `API_KEY` 为随机长字符串（默认的 `CHANGE_ME_...` 不可用于公网）
-2. 在 `docker-compose.yml` 设置 `ALLOW_QUERY_KEY: "false"`，只允许请求头传密钥
-3. 用 `ALLOWED_IPS` 限制来源 IP（多个用逗号分隔）
-4. 套 HTTPS 反向代理，避免密钥明文传输
+服务按以下优先级判定，默认公网、显式豁免内网：
+
+| 层级 | 机制 | 作用 |
+| --- | --- | --- |
+| ① 公网标记头 | `PUBLIC_MARKER` | 反代注入（如 `X-Forwarded-Proto=https`），命中即判定公网，**即使来源是内网 IP 也不豁免** |
+| ② 可信代理链 | `TRUSTED_PROXIES` | 只有直连来源命中时，才采信 `X-Forwarded-For` / `X-Real-IP`；直连的伪造头一律忽略 |
+| ③ 内网网段 | `LOCAL_NETWORKS` | 真实来源命中 CIDR 且未带密钥 → 放行；其余一律要求密钥 |
+
+配套防护：
+- **公网禁 `?key=`**：`PUBLIC_DENY_QUERY_KEY=true`，密钥只能放 `X-API-Key` 头，不进日志/历史/Referer
+- **错误密钥零豁免**：带了密钥就严格校验，错误密钥即使来自内网也 401，防止用网段掩盖撞库
+- **防爆破**：`AUTH_FAIL_LIMIT` 次失败后临时封禁来源 IP（`AUTH_BAN_SECONDS`）
+- **独立公网限流**：`PUBLIC_RATE_LIMIT_PER_MINUTE` 比内网更严格
+- **安全响应头**：`nosniff` / `X-Frame-Options: DENY` / `no-referrer` / `no-store`
+
+### 4.2 三种部署场景的配置
+
+**场景 A：仅内网使用（最简单）**
+```yaml
+LOCAL_NETWORKS: "192.0.2.0/24"   # 你的内网网段
+TRUSTED_PROXIES: ""                  # 无反代，留空
+PUBLIC_MARKER: ""
+```
+内网设备不带密钥即可打印；其他来源全部 401。
+
+**场景 B：公网用路由器端口转发（直连）**
+```yaml
+LOCAL_NETWORKS: "192.0.2.0/24"
+TRUSTED_PROXIES: ""                  # 直连，绝不采信 XFF，伪造无效
+PUBLIC_MARKER: ""
+PUBLIC_DENY_QUERY_KEY: "true"
+ALLOW_QUERY_KEY: "false"
+```
+公网来源 IP 不在内网网段 → 必须带 `X-API-Key`。**务必套 HTTPS**（见 4.3），否则密钥明文传输。
+
+**场景 C：公网用反向代理 / Cloudflare Tunnel（推荐）**
+```yaml
+LOCAL_NETWORKS: "192.0.2.0/24"
+TRUSTED_PROXIES: "172.18.0.0/16"     # 改成你的反代容器网段，或 127.0.0.1
+PUBLIC_MARKER: "X-Forwarded-Proto=https"
+PUBLIC_DENY_QUERY_KEY: "true"
+```
+反代把公网请求转发时注入 `X-Forwarded-Proto: https`，服务看到标记头即强制鉴权，**杜绝公网流量经代理后被当内网绕过**。这是最安全的公网方案。
+
+### 4.3 公网 HTTPS 反向代理示例（Nginx）
+
+公网开放前必须 HTTPS，否则密钥在网络上明文传输。假设 Nginx 与打印服务同机、反代容器 IP 为 `172.18.0.5`：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name print.example.com;
+    ssl_certificate     /etc/letsencrypt/live/print.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/print.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:28090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;   # 关键：公网标记头
+    }
+}
+server {
+    listen 80;
+    server_name print.example.com;
+    return 301 https://$host$request_uri;            # 强制跳 HTTPS
+}
+```
+对应服务配置 `TRUSTED_PROXIES: "127.0.0.1"`、`PUBLIC_MARKER: "X-Forwarded-Proto=https"`。
+
+**更推荐 Cloudflare Tunnel / 飞牛内网穿透**：不开放任何入站端口，公网流量经隧道进来，攻击面最小。此时入口侧同样注入标记头，配置同场景 C。
+
+### 4.4 公网上线检查清单
+
+- [ ] `API_KEY` 已换成随机长串（`openssl rand -hex 24`），且轮换后清理 `API_KEY_PREVIOUS`
+- [ ] `ALLOW_QUERY_KEY: "false"`、`PUBLIC_DENY_QUERY_KEY: "true"`
+- [ ] `LOCAL_NETWORKS` 只填真实内网网段，**不含** Docker 网桥网段（如 `172.17.0.0/16`）
+- [ ] 经反代时正确配置 `TRUSTED_PROXIES` 与 `PUBLIC_MARKER`
+- [ ] 已启用 HTTPS（证书 + 80→443 跳转）
+- [ ] 已知来源固定时可用 `ALLOWED_IPS` 再收一层白名单
+- [ ] 防爆破与限流参数按实际调整（默认 10 次失败封 15 分钟）
+- [ ] 定期看 `docker logs` 中的"安全：鉴权失败"记录
+
+### 4.5 验证命令
+
+```bash
+# 内网来源（模拟），无密钥应放行 200
+curl -H 'X-Forwarded-For: 192.0.2.50' http://NAS:28090/api/jobs
+# 公网来源，无密钥应 401
+curl -H 'X-Forwarded-For: 8.8.8.8' http://NAS:28090/api/jobs
+# 公网来源带密钥应 200
+curl -H 'X-Forwarded-For: 8.8.8.8' -H 'X-API-Key: 你的密钥' http://NAS:28090/api/jobs
+```
+> 注：仅当 `TRUSTED_PROXIES` 命中你的直连来源时 XFF 才生效；直连测试请按 4.2 场景 B 配置。
+> 单元与攻防测试见 `tests/test_security.py`（18 项全通过）。
 
 ---
 
