@@ -1451,7 +1451,8 @@
       const code = Number(data.version_code) || 0;
       const seen = readSeenApkCode();
       $("apkVer").textContent = "v" + (data.version_name || "—") +
-        " · " + Math.max(1, Math.round((data.size || 0) / 1024)) + " KB";
+        " · " + Math.max(1, Math.round((data.size || 0) / 1024)) + " KB" +
+        (data.source === "downloaded" ? " · 服务端已自动更新" : "");
       card.classList.remove("hidden");
       state.apkCode = code;
 
@@ -1536,6 +1537,18 @@
     return list.map((a) => a.source + (a.ok ? " ✓" : " ✗ " + (a.reason || ""))).join("　");
   }
 
+  // 检查服务端版本时，后端会顺带检查远端 APK 并在后台自动下载新版。
+  // 下载在后台进行，这里显示进度并延迟刷新 APK 卡片（下载完成后版本号会变化）。
+  function apkTraceHtml(d) {
+    const ap = d.apk_update;
+    if (!ap || ["idle", "up_to_date"].includes(ap.status)) return "";
+    if (ap.status === "checking" || ap.status === "downloading") {
+      setTimeout(loadApk, 4000);
+      setTimeout(loadApk, 20000);
+    }
+    return '<span class="srv-trace">APK：' + escapeHtml(ap.message || ap.status) + "</span>";
+  }
+
   async function checkServerUpdate(silent) {
     // silent=true：页面加载时自动查一次，失败不弹红字，只静默显示角标
     const btn = $("srvBtn");
@@ -1550,6 +1563,7 @@
       $("srvBadge").classList.add("hidden");
       $("srvCard").classList.remove("has-update");
       const trace = traceText(d);
+      const apkNote = apkTraceHtml(d);
       if (!d.checked) {
         if (silent) return;
         note.className = "srv-note show err";
@@ -1559,14 +1573,16 @@
           "</code>，可打开 <a href=\"" + escapeHtml(d.commits_url || "#") +
           "\" target=\"_blank\" rel=\"noopener\">GitHub 提交列表</a> 手动对照最新提交号。");
         note.innerHTML = lines.join("<br>") +
-          (trace ? "<span class=\"srv-trace\">已尝试：" + escapeHtml(trace) + "</span>" : "");
+          (trace ? "<span class=\"srv-trace\">已尝试：" + escapeHtml(trace) + "</span>" : "") +
+          apkNote;
         return;
       }
       note.className = "srv-note show";
       if (!d.update_available) {
         note.classList.add("ok");
         note.innerHTML = escapeHtml(d.message) +
-          (d.source_label ? "<span class=\"srv-trace\">来源：" + escapeHtml(d.source_label) + "</span>" : "");
+          (d.source_label ? "<span class=\"srv-trace\">来源：" + escapeHtml(d.source_label) + "</span>" : "") +
+          apkNote;
         return;
       }
       $("srvBadge").classList.remove("hidden");
@@ -1578,7 +1594,8 @@
         : "远端版本 <code>V" + escapeHtml(d.remote_version) + "</code>";
       note.innerHTML = remote + "，当前镜像 <code>" + escapeHtml(d.local_sha_short) +
         "</code>。在 NAS 项目目录执行：<br>" + cmds +
-        (d.source_label ? "<span class=\"srv-trace\">来源：" + escapeHtml(d.source_label) + "</span>" : "");
+        (d.source_label ? "<span class=\"srv-trace\">来源：" + escapeHtml(d.source_label) + "</span>" : "") +
+        apkNote;
     } catch (err) {
       if (silent) return;
       note.className = "srv-note show err";

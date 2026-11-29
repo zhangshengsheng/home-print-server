@@ -16,8 +16,10 @@ NAS 通常走运营商 NAT 或机房共享出口，匿名 API 配额是「按 IP
 所有请求都显式禁用系统代理（NAS 上残留的 http_proxy 会让请求卡住）。
 """
 
+import hashlib
 import html
 import json
+import os
 import re
 import time
 import urllib.error
@@ -69,6 +71,25 @@ def _http_get(url, timeout, accept="text/plain, */*"):
     try:
         with opener.open(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        raise _classify(exc)
+    except urllib.error.URLError as exc:
+        raise _classify(exc)
+    except Exception as exc:  # 超时、DNS、TLS 等
+        raise _classify(exc)
+
+
+def _http_get_bytes(url, timeout, accept="application/octet-stream, */*"):
+    """二进制下载：与 _http_get 同样的直连与降级策略，返回原始 bytes。"""
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": accept,
+    }
+    req = urllib.request.Request(url, headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read()
     except urllib.error.HTTPError as exc:
         raise _classify(exc)
     except urllib.error.URLError as exc:
@@ -246,6 +267,88 @@ def check(repo, branch="main", token="", custom_url="", timeout=5):
     return {"ok": False, "reason": reason, "attempts": attempts,
             "source": "", "source_label": "", "sha": "", "version": "",
             "message": "", "date": "", "html_url": ""}
+
+
+def apk_manifest_remote(repo, branch="main", timeout=5):
+    """读仓库里 CI 写回的 apk/manifest.json（raw → jsDelivr 降级，免 API 配额）。
+
+    用于「网页检查更新时顺带检查 APK 版本」：CI 每次 APK 构建完成后会把
+    manifest.json（version_code / version_name / sha256 / apk_file）提交回仓库。
+    返回 {"ok": True, "manifest": {...}, "source": "raw|jsdelivr"}
+         或 {"ok": False, "reason": "...", "detail": "..."}
+    """
+    repo = (repo or "").strip("/")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        return {"ok": False, "reason": "bad_repo", "detail": repo}
+    urls = [
+        ("raw", f"https://raw.githubusercontent.com/{repo}/{branch}/apk/manifest.json"),
+        ("jsdelivr", f"https://cdn.jsdelivr.net/gh/{repo}@{branch}/apk/manifest.json"),
+    ]
+    errors = []
+    for source, url in urls:
+        try:
+            body = _http_get(url, timeout, "application/json, text/plain")
+            manifest = json.loads(body)
+            if not isinstance(manifest, dict) or not manifest.get("apk_file"):
+                raise _Fail("bad_response", "manifest 缺少 apk_file 字段")
+            return {"ok": True, "manifest": manifest, "source": source}
+        except _Fail as exc:
+            errors.append(exc)
+        except Exception as exc:  # JSON 解析失败、网络等
+            errors.append(_classify(exc))
+    err = errors[0] if errors else _Fail("unknown", "")
+    return {"ok": False, "reason": err.reason, "detail": err.detail}
+
+
+def download_apk_file(repo, branch="main", manifest=None, dest_dir=None, timeout=60):
+    """按远端 manifest 下载 APK，sha256 校验通过后原子写入 dest_dir。
+
+    sha256 以 manifest 里 CI 写回的值为准：CDN 缓存旧文件、传输损坏都会在校验
+    这一步被拦下，绝不会把坏包当新版本提供给用户。
+    返回 {"ok": True, "path": ..., "size": ..., "sha256": ..., "source": ...}
+         或 {"ok": False, "reason": "...", "detail": "..."}
+    """
+    manifest = manifest or {}
+    name = str(manifest.get("apk_file") or "home-print.apk")
+    # 只允许简单文件名，防止路径穿越
+    if not re.fullmatch(r"[\w.\- ]+", name) or ".." in name:
+        return {"ok": False, "reason": "bad_name", "detail": name[:80]}
+    expect = str(manifest.get("sha256") or "").strip().lower()
+    repo = (repo or "").strip("/")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        return {"ok": False, "reason": "bad_repo", "detail": repo}
+    urls = [
+        ("raw", f"https://raw.githubusercontent.com/{repo}/{branch}/apk/{name}"),
+        ("jsdelivr", f"https://cdn.jsdelivr.net/gh/{repo}@{branch}/apk/{name}"),
+    ]
+    errors = []
+    for source, url in urls:
+        try:
+            data = _http_get_bytes(url, timeout)
+        except _Fail as exc:
+            errors.append(exc)
+            continue
+        except Exception as exc:
+            errors.append(_classify(exc))
+            continue
+        if not data:
+            errors.append(_Fail("bad_response", "空响应"))
+            continue
+        actual = hashlib.sha256(data).hexdigest()
+        if expect and actual != expect:
+            errors.append(_Fail("sha_mismatch",
+                                f"期望 {expect[:12]}…，实际 {actual[:12]}…（CDN 缓存旧文件或传输损坏）"))
+            continue
+        dest = os.path.join(str(dest_dir), name)
+        os.makedirs(str(dest_dir), exist_ok=True)
+        tmp = dest + ".part"
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, dest)  # 原子落盘：写一半不会留下半个 APK
+        return {"ok": True, "path": dest, "size": len(data),
+                "sha256": actual, "source": source}
+    err = errors[0] if errors else _Fail("unknown", "")
+    return {"ok": False, "reason": err.reason, "detail": err.detail}
 
 
 def ghcr_revision(repo, timeout=8):

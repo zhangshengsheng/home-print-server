@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.6.10"
+VERSION = "1.6.11"
 
 
 def env(name: str, default: str) -> str:
@@ -98,6 +98,7 @@ RATE_LIMIT_BURST = env_int("RATE_LIMIT_BURST", 20)
 APK_DIR = Path(os.getenv("APK_DIR", str(Path(__file__).resolve().parent / "apk")))
 APK_MANIFEST = APK_DIR / "manifest.json"
 
+
 # ---------------- 文件与限制 ----------------
 BASE_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).resolve().parent / "data")))
 DB_DIR = BASE_DIR / "db"
@@ -108,7 +109,10 @@ LOGS_DIR = BASE_DIR / "logs"
 BACKUPS_DIR = BASE_DIR / "backups"
 # 预览目录：一次解析，Web/App 看的是服务端渲染的同一份，打印也用它
 PREVIEWS_DIR = BASE_DIR / "previews"
-for _d in (DB_DIR, SCANS_DIR, UPLOADS_DIR, TEMP_DIR, LOGS_DIR, BACKUPS_DIR, PREVIEWS_DIR):
+# APK 自动更新缓存目录：网页检查更新时发现远端 APK 更新会下载到这里（随数据卷持久化）
+APK_UPDATES_DIR = BASE_DIR / "apk_updates"
+for _d in (DB_DIR, SCANS_DIR, UPLOADS_DIR, TEMP_DIR, LOGS_DIR, BACKUPS_DIR, PREVIEWS_DIR,
+           APK_UPDATES_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DB_DIR / "jobs.sqlite"
@@ -232,3 +236,7 @@ UPDATE_CHECK_TTL = env_int("UPDATE_CHECK_TTL", 300)
 UPDATE_CHECK_URL = env("UPDATE_CHECK_URL", "").strip()
 # 单次更新检查每个数据源的超时秒数
 UPDATE_CHECK_TIMEOUT = env_int("UPDATE_CHECK_TIMEOUT", 5)
+# 网页检查更新时是否顺带检查并自动下载远端新 APK（下载后 /api/app/download 即为最新版）
+APK_AUTO_UPDATE = env_bool("APK_AUTO_UPDATE", True)
+# APK 下载超时秒数（APK 数 MB，NAS 带宽慢时给足时间）
+APK_DOWNLOAD_TIMEOUT = env_int("APK_DOWNLOAD_TIMEOUT", 60)

@@ -76,8 +76,95 @@ _scan_lock = threading.Lock()
 # 镜像更新检查结果缓存：(时间戳, 数据)，避免网页反复点击触发 GitHub 限流
 _update_cache: dict = {"at": 0.0, "data": None, "fail_at": 0.0}
 _update_lock = threading.Lock()
+# APK 自动更新状态：网页检查服务端版本时顺带检查远端 APK，若更新则后台下载缓存。
+# 状态机：idle → checking → (downloading) → downloaded / up_to_date / failed / unavailable
+_apk_update_state: dict = {"status": "idle", "message": "", "remote_version": "",
+                           "remote_code": 0, "checked_at": ""}
+_apk_update_lock = threading.Lock()
 
 log = lambda msg: print(f"[API] {msg}", flush=True)
+
+
+def _apk_set_state(**kw) -> None:
+    """更新 APK 自动更新状态（带锁）。"""
+    with _apk_update_lock:
+        _apk_update_state.update(kw)
+        _apk_update_state["checked_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _apk_state_snapshot() -> dict:
+    with _apk_update_lock:
+        return dict(_apk_update_state)
+
+
+def _apk_auto_update() -> None:
+    """后台线程：拉远端 apk/manifest.json，远端 APK 更新就下载缓存到数据目录。
+
+    下载全程校验 sha256（CI 写回 manifest 的值），CDN 缓存旧文件或传输损坏都进不来；
+    失败只改状态不抛异常，不影响打印主流程。成功后 /api/app/version 与
+    /api/app/download 会自动改用新 APK（_pick_apk 按 version_code 择优）。
+    """
+    try:
+        _apk_set_state(status="checking", message="正在检查远端 APK 版本")
+        remote = updatecheck.apk_manifest_remote(
+            config.GITHUB_REPO, branch=config.GITHUB_BRANCH,
+            timeout=config.UPDATE_CHECK_TIMEOUT)
+        if not remote.get("ok"):
+            _apk_set_state(status="unavailable",
+                           message=f"远端 APK 版本不可读（{remote.get('reason')}）")
+            return
+        manifest = remote["manifest"]
+        try:
+            remote_code = int(manifest.get("version_code", 0) or 0)
+        except (ValueError, TypeError):
+            remote_code = 0
+        remote_name = str(manifest.get("version_name", "?"))
+        local_code = 0
+        try:
+            _p, lm, _s = Handler._pick_apk()
+            local_code = int(lm.get("version_code", 0) or 0)
+        except Exception:
+            pass
+        if remote_code <= local_code:
+            _apk_set_state(status="up_to_date", message=f"APK 已是最新（v{remote_name}）",
+                           remote_version=remote_name, remote_code=remote_code)
+            return
+        _apk_set_state(status="downloading",
+                       message=f"发现新 APK v{remote_name}，服务端正在下载",
+                       remote_version=remote_name, remote_code=remote_code)
+        got = updatecheck.download_apk_file(
+            config.GITHUB_REPO, branch=config.GITHUB_BRANCH, manifest=manifest,
+            dest_dir=config.APK_UPDATES_DIR, timeout=config.APK_DOWNLOAD_TIMEOUT)
+        if not got.get("ok"):
+            _apk_set_state(status="failed",
+                           message=f"APK 下载失败（{got.get('reason')}：{got.get('detail', '')[:80]}）",
+                           remote_version=remote_name, remote_code=remote_code)
+            log(f"APK 自动更新失败：{got.get('reason')} {got.get('detail', '')}")
+            return
+        # APK 落盘成功后再写 manifest 快照；只写 apk 不写 manifest 的中间态不会生效
+        snapshot = dict(manifest)
+        snapshot["downloaded_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        (config.APK_UPDATES_DIR / "manifest.json").write_text(
+            json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+        _apk_set_state(status="downloaded",
+                       message=f"APK 已自动更新到 v{remote_name}，下载入口即为最新版",
+                       remote_version=remote_name, remote_code=remote_code)
+        log(f"APK 自动更新：v{remote_name} 已缓存到 {config.APK_UPDATES_DIR}")
+    except Exception as exc:  # 任何意外都不能带崩后台线程
+        _apk_set_state(status="failed", message=f"APK 自动更新异常：{exc}")
+        log(f"APK 自动更新异常：{exc}")
+
+
+def _maybe_start_apk_update() -> None:
+    """检查更新时顺带启动 APK 版本检查线程；同一时间只允许一个在跑。"""
+    if not config.APK_AUTO_UPDATE:
+        return
+    with _apk_update_lock:
+        if _apk_update_state.get("status") in ("checking", "downloading"):
+            return
+        _apk_update_state["status"] = "checking"
+    threading.Thread(target=_apk_auto_update, daemon=True,
+                     name="apk-auto-update").start()
 
 
 # ----------------------------- 网页界面 -----------------------------
@@ -1085,24 +1172,49 @@ class Handler(BaseHTTPRequestHandler):
         return {"job_id": jid, "status": decision, "confirmed": True}
 
     # ---- 内置 Android 客户端分发 ----
+    @staticmethod
+    def _pick_apk() -> tuple[Path, dict, str]:
+        """在内置 APK 与「检查更新时自动下载的 APK」之间选 version_code 更高的一份。
+
+        镜像更新往往滞后于仓库里的 APK（CI 先发 APK 再回写 manifest、镜像重新构建
+        需要时间），自动下载的新 APK 缓存在数据卷里，取两者中版本号高的对外提供。
+        返回 (路径, manifest, 来源)；一份都没有时抛 404。
+        """
+        candidates = []
+        for source, manifest_path, dir_path in (
+            ("bundled", config.APK_MANIFEST, config.APK_DIR),
+            ("downloaded", config.APK_UPDATES_DIR / "manifest.json", config.APK_UPDATES_DIR),
+        ):
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                continue
+            name = security.sanitize_filename(
+                str(manifest.get("apk_file") or "home-print.apk"), "home-print.apk")
+            path = dir_path / name
+            try:
+                if not path.is_file() or not str(path.resolve()).startswith(str(dir_path.resolve())):
+                    continue
+            except OSError:
+                continue
+            try:
+                code = int(manifest.get("version_code", 0) or 0)
+            except (ValueError, TypeError):
+                code = 0
+            candidates.append((code, path, manifest, source))
+        if not candidates:
+            raise ApiError(404, "apk_not_available", "服务端未内置 Android 客户端")
+        candidates.sort(key=lambda c: c[0], reverse=True)
+        code, path, manifest, source = candidates[0]
+        return path, manifest, source
+
     def _apk_path(self) -> tuple[Path, dict]:
         """返回 (APK 路径, manifest)；未内置时抛出 404。"""
-        if not config.APK_MANIFEST.is_file():
-            raise ApiError(404, "apk_not_available", "服务端未内置 Android 客户端")
-        try:
-            manifest = json.loads(config.APK_MANIFEST.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            raise ApiError(404, "apk_not_available", "APK 版本清单损坏")
-        name = security.sanitize_filename(
-            str(manifest.get("apk_file") or "home-print.apk"), "home-print.apk")
-        path = config.APK_DIR / name
-        root = config.APK_DIR.resolve()
-        if not path.is_file() or not str(path.resolve()).startswith(str(root)):
-            raise ApiError(404, "apk_not_available", "APK 文件不存在")
+        path, manifest, _source = self._pick_apk()
         return path, manifest
 
     def _app_version(self, query: dict) -> dict:
-        path, manifest = self._apk_path()
+        path, manifest, source = self._pick_apk()
         try:
             code = int(manifest.get("version_code", 0) or 0)
         except (ValueError, TypeError):
@@ -1113,6 +1225,8 @@ class Handler(BaseHTTPRequestHandler):
             "changelog": str(manifest.get("changelog", "")),
             "published_at": str(manifest.get("published_at", "")),
             "available": True,
+            # bundled=镜像内置；downloaded=检查更新时自动下载的新版
+            "source": source,
             "download_url": "/api/app/download",
             "size": path.stat().st_size,
             "sha256": security.sha256_file(path),
@@ -1169,11 +1283,12 @@ class Handler(BaseHTTPRequestHandler):
     def _server_info(self) -> dict:
         apk: dict = {"available": False}
         try:
-            path, manifest = self._apk_path()
+            path, manifest, source = self._pick_apk()
             apk = {
                 "available": True,
                 "version_code": int(manifest.get("version_code", 0) or 0),
                 "version_name": str(manifest.get("version_name", "")),
+                "source": source,
                 "size": path.stat().st_size,
             }
         except (ApiError, ValueError, TypeError):
@@ -1229,10 +1344,11 @@ class Handler(BaseHTTPRequestHandler):
             if cached and not refresh:
                 if cached.get("checked"):
                     if now - _update_cache["at"] < config.UPDATE_CHECK_TTL:
-                        return cached
+                        # 缓存命中也附带最新的 APK 更新状态（后台下载可能刚完成）
+                        return {**cached, "apk_update": _apk_state_snapshot()}
                 elif now - _update_cache["fail_at"] < 30:
                     # 失败只挡 30 秒，避免网页连点反复打外网
-                    return cached
+                    return {**cached, "apk_update": _apk_state_snapshot()}
 
         got = updatecheck.check(
             config.GITHUB_REPO,
@@ -1241,6 +1357,11 @@ class Handler(BaseHTTPRequestHandler):
             custom_url=config.UPDATE_CHECK_URL,
             timeout=config.UPDATE_CHECK_TIMEOUT,
         )
+
+        # 远端可达时顺带检查 APK 是否有新版本：有则后台下载缓存到数据卷，
+        # 即使镜像没更新，网页 / App 的下载入口也能拿到最新 APK
+        if got.get("ok"):
+            _maybe_start_apk_update()
 
         if not got.get("ok"):
             reason = got.get("reason") or "unknown"
@@ -1262,6 +1383,7 @@ class Handler(BaseHTTPRequestHandler):
                         f"{commits_url} 最新提交号对照，不同就执行拉取命令。",
                 "attempts": got.get("attempts", []),
                 "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "apk_update": _apk_state_snapshot(),
             }
             # 失败只短暂缓存，避免网页连点反复打外网
             with _update_lock:
@@ -1334,6 +1456,7 @@ class Handler(BaseHTTPRequestHandler):
             "ghcr": ghcr_info,
             "attempts": got.get("attempts", []),
             "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "apk_update": _apk_state_snapshot(),
             "message": message,
         }
         with _update_lock:

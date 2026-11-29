@@ -139,5 +139,116 @@ class UpdateCheckTest(unittest.TestCase):
         self.assertFalse(got["attempts"][0]["ok"])
 
 
+APK_MANIFEST = '{"apk_file": "home-print.apk", "version_code": 16, "version_name": "1.15", ' \
+               '"sha256": "%s", "size": 11}'
+APK_BYTES = b"APK-PAYLOAD"
+
+
+class ApkRemoteTest(unittest.TestCase):
+    """apk_manifest_remote / download_apk_file：远端 APK 清单与下载校验。"""
+
+    def test_manifest_from_raw(self):
+        def fake_get(url, timeout, accept="application/json, text/plain"):
+            assert "apk/manifest.json" in url
+            return APK_MANIFEST % ("0" * 64,)
+
+        with mock.patch.object(updatecheck, "_http_get", fake_get):
+            got = updatecheck.apk_manifest_remote("o/r", "main")
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["source"], "raw")
+        self.assertEqual(got["manifest"]["version_code"], 16)
+
+    def test_manifest_falls_back_to_jsdelivr(self):
+        def fake_get(url, timeout, accept="application/json, text/plain"):
+            if "raw.githubusercontent" in url:
+                raise updatecheck._Fail("network", "getaddrinfo failed")
+            return APK_MANIFEST % ("0" * 64,)
+
+        with mock.patch.object(updatecheck, "_http_get", fake_get):
+            got = updatecheck.apk_manifest_remote("o/r", "main")
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["source"], "jsdelivr")
+
+    def test_manifest_all_down(self):
+        def fake_get(url, timeout, accept="application/json, text/plain"):
+            raise urllib.error.URLError("getaddrinfo failed")
+
+        with mock.patch.object(updatecheck, "_http_get", fake_get):
+            got = updatecheck.apk_manifest_remote("o/r", "main")
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["reason"], "network")
+
+    def test_manifest_bad_repo(self):
+        got = updatecheck.apk_manifest_remote("not a repo", "main")
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["reason"], "bad_repo")
+
+    def test_download_sha_ok_and_atomic_write(self):
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+
+        sha = hashlib.sha256(APK_BYTES).hexdigest()
+        manifest = json.loads(APK_MANIFEST % (sha,))
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(updatecheck, "_http_get_bytes",
+                                   lambda url, timeout, accept="application/octet-stream, */*": APK_BYTES):
+                got = updatecheck.download_apk_file(
+                    "o/r", "main", manifest=manifest, dest_dir=Path(tmp))
+            self.assertTrue(got["ok"])
+            self.assertEqual(got["source"], "raw")
+            self.assertEqual(got["sha256"], sha)
+            self.assertEqual(Path(got["path"]).read_bytes(), APK_BYTES)
+            # .part 临时文件不能残留
+            self.assertNotIn(".part", [p.name for p in Path(tmp).iterdir()])
+
+    def test_download_sha_mismatch_rejected(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        manifest = json.loads(APK_MANIFEST % ("f" * 64,))
+        with tempfile.TemporaryDirectory() as tmp:
+            def fake_bytes(url, timeout, accept="application/octet-stream, */*"):
+                if "jsdelivr" in url:
+                    raise updatecheck._Fail("network", "getaddrinfo failed")
+                return APK_BYTES
+
+            with mock.patch.object(updatecheck, "_http_get_bytes", fake_bytes):
+                got = updatecheck.download_apk_file(
+                    "o/r", "main", manifest=manifest, dest_dir=Path(tmp))
+            self.assertFalse(got["ok"])
+            self.assertEqual(got["reason"], "sha_mismatch")
+            # 校验失败绝不落盘
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_download_rejects_path_traversal(self):
+        got = updatecheck.download_apk_file(
+            "o/r", "main", manifest={"apk_file": "../evil.apk", "sha256": ""})
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["reason"], "bad_name")
+
+    def test_download_falls_back_to_jsdelivr(self):
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+
+        sha = hashlib.sha256(APK_BYTES).hexdigest()
+        manifest = json.loads(APK_MANIFEST % (sha,))
+        with tempfile.TemporaryDirectory() as tmp:
+            def fake_bytes(url, timeout, accept="application/octet-stream, */*"):
+                if "raw.githubusercontent" in url:
+                    raise updatecheck._Fail("http_404", "HTTP 404")
+                return APK_BYTES
+
+            with mock.patch.object(updatecheck, "_http_get_bytes", fake_bytes):
+                got = updatecheck.download_apk_file(
+                    "o/r", "main", manifest=manifest, dest_dir=Path(tmp))
+            self.assertTrue(got["ok"])
+            self.assertEqual(got["source"], "jsdelivr")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
