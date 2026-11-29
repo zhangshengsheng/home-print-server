@@ -1,8 +1,8 @@
 services:
   print-server:
     # 云端构建：从 GitHub Container Registry 拉取（已包含 amd64/arm64 双架构）
-    # 把 OWNER/REPO 换成你的 GitHub 用户名与仓库名（仓库名建议全小写）
-    image: ghcr.io/OWNER/REPO:latest
+    # 镜像地址：ghcr.io/zhangshengsheng/home-print-server:latest
+    image: ghcr.io/zhangshengsheng/home-print-server:latest
     # 如果想在 NAS 上本地构建，注释掉上面的 image，启用下面这行
     # build: .
     container_name: home-print-server
