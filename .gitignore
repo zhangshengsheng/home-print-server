@@ -33,3 +33,6 @@ android/app/build/
 android/build/
 android/captures/
 android/.idea/
+
+# 构建下载的 APK（产物在 GitHub Actions Artifacts 中，不必提交）
+*.apk
