@@ -70,7 +70,7 @@ public class BackupsActivity extends Activity {
         }).start();
     }
 
-    /** 下载到 App 私有目录后，在 App 内的预览页显示，不调系统应用。 */
+    /** 优先服务端统一预览引擎（NAS 上渲染、只拉页面图）；失败回退下载后本地渲染。 */
     private void preview(JSONObject item) {
         String id = item.optString("id", "");
         String name = item.optString("filename", "backup.pdf");
@@ -78,24 +78,41 @@ public class BackupsActivity extends Activity {
             Toast.makeText(this, "该文件已被清理", Toast.LENGTH_SHORT).show();
             return;
         }
-        tvHint.setText("正在下载 " + name + " …");
+        tvHint.setText("正在生成服务端预览…");
         new Thread(() -> {
             try {
-                File dir = getExternalFilesDir("backups");
-                if (dir != null && !dir.exists()) dir.mkdirs();
-                File dest = new File(dir, safeName(id + "_" + name));
-                api.downloadToFile("/api/files/" + id + "/download", dest, null);
-                final File f = dest;
+                JSONObject meta = new JSONObject(api.request(
+                        "/api/files/" + id + "/preview", "POST", null));
+                final String pid = meta.optString("preview_id", "");
+                final int pages = Math.max(1, meta.optInt("page_count", 1));
+                if (pid.isEmpty()) throw new IllegalStateException("服务端未返回预览标识");
                 main.post(() -> {
-                    tvHint.setText("已在 App 内打开预览");
-                    startActivity(PreviewActivity.intentForPath(BackupsActivity.this,
-                            f.getAbsolutePath(), name));
+                    tvHint.setText("服务端预览已就绪");
+                    startActivity(PreviewActivity.intentForServer(BackupsActivity.this,
+                            pid, pages, name));
                 });
-            } catch (Exception e) {
-                main.post(() -> {
-                    tvHint.setText("下载失败：" + e.getMessage());
-                    Toast.makeText(BackupsActivity.this, "下载失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
+            } catch (Exception serverErr) {
+                // 服务端预览不可用（格式不支持 / 文件过大等）→ 下载到本地渲染
+                main.post(() -> tvHint.setText("服务端预览不可用，正在下载本地预览…"));
+                try {
+                    File dir = getExternalFilesDir("backups");
+                    if (dir != null && !dir.exists()) dir.mkdirs();
+                    File dest = new File(dir, safeName(id + "_" + name));
+                    api.downloadToFile("/api/files/" + id + "/download", dest, null);
+                    final File f = dest;
+                    main.post(() -> {
+                        tvHint.setText("已在 App 内打开预览");
+                        startActivity(PreviewActivity.intentForPath(BackupsActivity.this,
+                                f.getAbsolutePath(), name));
+                    });
+                } catch (Exception e) {
+                    final String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+                    main.post(() -> {
+                        tvHint.setText("预览失败：" + msg);
+                        Toast.makeText(BackupsActivity.this, "预览失败：" + msg,
+                                Toast.LENGTH_LONG).show();
+                    });
+                }
             }
         }).start();
     }

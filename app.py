@@ -446,6 +446,25 @@ class Handler(BaseHTTPRequestHandler):
                 if not stored.is_relative_to(config.BACKUPS_DIR.resolve()):
                     raise ApiError(403, "forbidden", "非法路径")
                 return self._download(stored, item["filename"])
+            # 备份服务端预览：备份文件直接过统一预览引擎，客户端只拉页面图片
+            m = re.fullmatch(r"/api/files/([0-9a-f]{6,32})/preview", path)
+            if method == "POST" and m:
+                item = archive.get(m.group(1))
+                if not item or not item["exists"]:
+                    raise ApiError(404, "not_found", "备份文件不存在或已被清理")
+                stored_raw = Path(item["stored_path"])
+                stored = (stored_raw if stored_raw.is_absolute()
+                          else config.BACKUPS_DIR / stored_raw).resolve()
+                if not stored.is_relative_to(config.BACKUPS_DIR.resolve()):
+                    raise ApiError(403, "forbidden", "非法路径")
+                data = stored.read_bytes()
+                try:
+                    meta = preview.create(item.get("filename") or "backup.pdf", data)
+                except preview.PreviewError as e:
+                    raise ApiError(e.status, e.code, e.message, e.extra)
+                meta["source"] = "backup"
+                log(f"备份 {m.group(1)} 已生成服务端预览 {meta.get('preview_id')}")
+                return self._send(201, meta)
             m = re.fullmatch(r"/api/files/([0-9a-f]{6,32})", path)
             if method == "DELETE" and m:
                 if not archive.delete(m.group(1)):

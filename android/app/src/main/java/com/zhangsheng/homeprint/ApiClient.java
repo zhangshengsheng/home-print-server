@@ -125,6 +125,38 @@ public class ApiClient {
         void onProgress(int percent, long downloaded, long total);
     }
 
+    /** 同步下载二进制内容（用于服务端预览页图片），应在子线程调用 */
+    public byte[] downloadBytes(String path) throws Exception {
+        if (!config.isConfigured()) {
+            throw new IllegalStateException("请先在设置中填写服务地址与密钥");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(config.getUrl() + path).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        conn.setRequestProperty("X-API-Key", config.getKey());
+        conn.setDoInput(true);
+        try {
+            int code = conn.getResponseCode();
+            InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (code >= 400) {
+                String msg = is == null ? "" : readAll(is);
+                throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(msg, 200));
+            }
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            try (InputStream in = is) {
+                while ((n = in.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                }
+            }
+            return bos.toByteArray();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
     /** 异步请求：返回 Future，调用方用 Handler 切回 UI 线程 */
     public Future<String> requestAsync(final String path, final String method, final JSONObject body) {
         return pool.submit(new Callable<String>() {

@@ -32,8 +32,12 @@ public class PreviewActivity extends Activity {
     public static final String EXTRA_URI = "preview_uri";
     public static final String EXTRA_PATH = "preview_path";
     public static final String EXTRA_NAME = "preview_name";
+    /** 服务端预览模式：直接拉取统一预览引擎渲染好的页面图片，不经本地 PdfRenderer */
+    public static final String EXTRA_PID = "preview_pid";
+    public static final String EXTRA_PAGES = "preview_pages";
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private ApiClient api;
     private ZoomableImageView image;
     private TextView tvName, tvPage, tvHint, tvText, tvClose;
     private ProgressBar loading;
@@ -42,6 +46,7 @@ public class PreviewActivity extends Activity {
 
     private Uri uri;
     private String path, name;
+    private String serverPid;
     private ParcelFileDescriptor pfd;
     private PdfRenderer renderer;
     private int pageIndex = 0;
@@ -68,8 +73,11 @@ public class PreviewActivity extends Activity {
         uri = getIntent().getParcelableExtra(EXTRA_URI);
         path = getIntent().getStringExtra(EXTRA_PATH);
         name = getIntent().getStringExtra(EXTRA_NAME);
+        serverPid = getIntent().getStringExtra(EXTRA_PID);
+        pageCount = getIntent().getIntExtra(EXTRA_PAGES, 0);
         if (name == null && path != null) name = new File(path).getName();
         tvName.setText(name == null ? "预览" : name);
+        api = new ApiClient(this);
 
         tvClose.setOnClickListener(v -> finish());
         tvText.setMovementMethod(new ScrollingMovementMethod());
@@ -81,6 +89,11 @@ public class PreviewActivity extends Activity {
 
     private void load() {
         loading.setVisibility(View.VISIBLE);
+        // 服务端预览模式：页面图在 NAS 上渲染，这里只按页码拉图
+        if (serverPid != null && !serverPid.isEmpty() && pageCount > 0) {
+            renderServerPage(0);
+            return;
+        }
         new Thread(() -> {
             try {
                 File local = ensureLocalFile();
@@ -139,6 +152,10 @@ public class PreviewActivity extends Activity {
     }
 
     private void renderPage(int index) {
+        if (serverPid != null && !serverPid.isEmpty()) {
+            renderServerPage(index);
+            return;
+        }
         if (renderer == null || pageCount == 0) return;
         pageIndex = Math.max(0, Math.min(index, pageCount - 1));
         tvPage.setText((pageIndex + 1) + " / " + pageCount);
@@ -176,6 +193,48 @@ public class PreviewActivity extends Activity {
                 main.post(() -> {
                     loading.setVisibility(View.GONE);
                     tvHint.setText("这一页渲染失败：" + t.getMessage());
+                    tvHint.setVisibility(View.VISIBLE);
+                });
+            }
+        }).start();
+    }
+
+    // ---------------- 服务端页图（备份预览等） ----------------
+
+    private void renderServerPage(int index) {
+        pageCount = Math.max(pageCount, 1);
+        pageIndex = Math.max(0, Math.min(index, pageCount - 1));
+        tvPage.setText((pageIndex + 1) + " / " + pageCount);
+        btnPrev.setEnabled(pageIndex > 0);
+        btnNext.setEnabled(pageIndex < pageCount - 1);
+        btnPrev.setAlpha(pageIndex > 0 ? 1f : 0.4f);
+        btnNext.setAlpha(pageIndex < pageCount - 1 ? 1f : 0.4f);
+        pageBar.setVisibility(pageCount > 1 ? View.VISIBLE : View.GONE);
+        loading.setVisibility(View.VISIBLE);
+        final int target = pageIndex;
+        new Thread(() -> {
+            try {
+                byte[] png = api.downloadBytes("/api/preview/" + serverPid
+                        + "/pages/" + (target + 1));
+                BitmapFactory.Options opt = new BitmapFactory.Options();
+                opt.inSampleSize = 1;
+                Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length, opt);
+                if (bmp == null) throw new IllegalStateException("页面图片解码失败");
+                main.post(() -> {
+                    if (target != pageIndex) return; // 连点翻页丢弃旧页
+                    image.clearBitmap();
+                    image.setImageBitmap(bmp);
+                    loading.setVisibility(View.GONE);
+                    tvHint.setVisibility(View.GONE);
+                    tvText.setVisibility(View.GONE);
+                    image.setVisibility(View.VISIBLE);
+                });
+            } catch (Throwable t) {
+                final String msg = t.getMessage() == null ? t.toString() : t.getMessage();
+                main.post(() -> {
+                    loading.setVisibility(View.GONE);
+                    tvHint.setText("第 " + (target + 1) + " 页加载失败：" + msg
+                            + "\n\n可在备份列表重试，或改用下载后本地预览。");
                     tvHint.setVisibility(View.VISIBLE);
                 });
             }
@@ -253,6 +312,16 @@ public class PreviewActivity extends Activity {
         return i;
     }
 
+    /** 服务端页图模式：预览由 NAS 统一预览引擎渲染（如备份预览）。 */
+    public static Intent intentForServer(Activity from, String previewId,
+                                         int pageCount, String displayName) {
+        Intent i = new Intent(from, PreviewActivity.class);
+        i.putExtra(EXTRA_PID, previewId);
+        i.putExtra(EXTRA_PAGES, pageCount);
+        i.putExtra(EXTRA_NAME, displayName);
+        return i;
+    }
+
     public static Intent intentForUri(Activity from, Uri uri, String displayName) {
         Intent i = new Intent(from, PreviewActivity.class);
         i.putExtra(EXTRA_URI, uri);
@@ -271,6 +340,9 @@ public class PreviewActivity extends Activity {
             }
             renderer = null;
             pfd = null;
+        }
+        if (api != null) {
+            api.shutdown();
         }
         super.onDestroy();
     }

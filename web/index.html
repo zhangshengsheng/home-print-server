@@ -1941,21 +1941,33 @@
   }
 
   async function previewBackup(id, name) {
-    const kind = previewKind(name, "");
-    if (kind === "none") {
-      toast("该格式暂不支持页面内预览，可直接下载", "err");
-      return;
-    }
+    // 优先服务端统一预览引擎：备份文件在 NAS 上渲染，手机/浏览器只拉页面图片
     try {
-      const res = await fetch("/api/files/" + encodeURIComponent(id) + "/download", {
-        headers: state.apiKey ? { "X-API-Key": state.apiKey } : {},
-      });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      showPreview(url, name, kind, url, "来自 NAS 备份，关闭后释放缓存");
-    } catch (err) {
-      toast("预览失败：" + err.message, "err");
+      const meta = await api("/api/files/" + encodeURIComponent(id) + "/preview",
+        { method: "POST" });
+      if (meta && meta.preview_id) {
+        await showServerPreview({ id: meta.preview_id, meta: meta });
+        return;
+      }
+      throw new Error("服务端未返回预览");
+    } catch (serverErr) {
+      // 回退：下载到浏览器本地渲染（与旧版一致）
+      const kind = previewKind(name, "");
+      if (kind === "none") {
+        toast("预览失败：" + serverErr.message, "err");
+        return;
+      }
+      try {
+        const res = await fetch("/api/files/" + encodeURIComponent(id) + "/download", {
+          headers: state.apiKey ? { "X-API-Key": state.apiKey } : {},
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        showPreview(url, name, kind, url, "来自 NAS 备份（本地渲染），关闭后释放缓存");
+      } catch (err) {
+        toast("预览失败：" + err.message, "err");
+      }
     }
   }
 
