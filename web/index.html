@@ -545,6 +545,7 @@
   const $ = (id) => document.getElementById(id);
   const state = {
     apiKey: "",
+    connected: false,
     type: "text",
     file: null,
     jobs: [],
@@ -819,6 +820,7 @@
     state.apiKey = key;
     try {
       const system = await api("/api/system/status");
+      state.connected = true;
       saveStoredKey(key, remember);
       setKeyMsg("验证成功，已连接。", "ok");
       setConn("online", "服务在线");
@@ -829,10 +831,11 @@
       return true;
     } catch (err) {
       state.apiKey = previous;
+      state.connected = false;
       if (err.status === 401) {
         setKeyMsg("密钥无效，请检查后重试。", "err");
       } else {
-        setKeyMsg("无法连接服务：" + err.message, "err");
+        setKeyMsg("无法连接服务：" + friendlyError(err), "err");
       }
       setConn("offline", "连接失败");
       return false;
@@ -853,30 +856,34 @@
     const key = urlKey || storedKey();
     state.apiKey = key;
     $("keyInput").value = key;
-    if (!key) {
-      setConn("loading", "需要密钥");
-      openModal("keyModal");
-      setKeyMsg("首次使用请输入 API Key；勾选“记住”后下次会自动填充。", "info");
-      return;
-    }
-    setConn("loading", "连接中");
+    setConn("loading", key ? "连接中" : "检测中");
+    // 先直接探一次：内网访问（LOCAL_NETWORKS 覆盖）本身不需要密钥，
+    // 这种情况不该被弹出的输入框拦住，只有真的返回 401 才提示填密钥。
     try {
       const system = await api("/api/system/status");
+      state.connected = true;
       setConn("online", "服务在线");
       startPolling();
       await loadAll(system);
       if (initialJob) openJob(initialJob);
     } catch (err) {
+      state.connected = false;
       if (err.status === 401) {
+        const hadKey = !!key;
         state.apiKey = "";
         saveStoredKey("", false);
         $("keyInput").value = "";
-        setConn("offline", "密钥无效");
+        setConn("offline", hadKey ? "密钥无效" : "需要密钥");
         openModal("keyModal");
-        setKeyMsg("已保存的密钥无效，请重新输入。", "err");
+        setKeyMsg(
+          hadKey
+            ? "已保存的密钥无效，请重新输入。"
+            : "服务要求 API Key。内网通常可免密钥；从外网访问时需要填写。勾选“记住”后下次会自动填充。",
+          hadKey ? "err" : "info"
+        );
       } else {
         setConn("offline", "无法连接");
-        setMsg("无法连接服务：" + err.message, "err");
+        setMsg("无法连接服务：" + friendlyError(err), "err");
       }
     }
   }
@@ -884,7 +891,7 @@
   function startPolling() {
     if (state.polling) clearInterval(state.polling);
     state.polling = setInterval(() => {
-      if (document.hidden || !state.apiKey) return;
+      if (document.hidden || !state.connected) return;
       Promise.allSettled([loadJobs(true), loadSystem(true)]);
     }, 15000);
   }

@@ -185,7 +185,7 @@ def _load_index() -> str:
 
 # ----------------------------- 请求处理 -----------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HomePrint/1.3"
+    server_version = f"HomePrint/{config.VERSION}"
 
     def log_message(self, fmt, *args):
         log("%s - %s" % (self.address_string(), fmt % args))
