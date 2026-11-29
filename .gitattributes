@@ -1,0 +1,10 @@
+# 统一使用 LF，避免 Windows 检出时把 entrypoint.sh 变成 CRLF
+# 否则 Linux 容器中执行会报 "bad interpreter: /bin/sh^M"
+* text=auto eol=lf
+
+*.sh    text eol=lf
+Dockerfile text eol=lf
+*.py    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.md    text eol=lf
