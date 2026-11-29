@@ -79,13 +79,14 @@ def _http_get(url, timeout, accept="text/plain, */*"):
         raise _classify(exc)
 
 
-def _http_get_bytes(url, timeout, accept="application/octet-stream, */*"):
+def _http_get_bytes(url, timeout, accept="application/octet-stream, */*", headers=None):
     """二进制下载：与 _http_get 同样的直连与降级策略，返回原始 bytes。"""
-    headers = {
+    req_headers = {
         "User-Agent": USER_AGENT,
         "Accept": accept,
+        **(headers or {}),
     }
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(url, headers=req_headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(req, timeout=timeout) as resp:
@@ -352,40 +353,60 @@ def download_apk_file(repo, branch="main", manifest=None, dest_dir=None, timeout
 
 
 def ghcr_revision(repo, timeout=8):
-    """F-54：读 GHCR latest 镜像的 org.opencontainers.image.revision 注解。
+    """F-54：读 GHCR latest 镜像的构建提交号（org.opencontainers.image.revision）。
 
     GitHub main 有新提交 ≠ 镜像已经发布：Actions 构建那几分钟里 pull 到的还是旧镜像，
     只比提交号会误报「可升级」。此函数返回 GHCR latest 实际构建自的提交号：
       {"ok": True, "revision": "<40位sha>"}   公共包匿名 token 即可查询
       {"ok": False, "reason": "...", "detail": "..."}
+
+    提交号可能藏在两处（都试）：
+    1. manifest / config 的 annotations（OCI 注解）
+    2. 镜像 config blob 的 Labels（metadata-action 默认写在这里）
+    多架构镜像会先解 index，再取 amd64 平台的单架构 manifest。
+    注意：镜像刚推送完的一两分钟内 GHCR 可能临时 404（发布传播延迟），属正常现象。
     """
     repo = (repo or "").strip("/")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         return {"ok": False, "reason": "bad_repo", "detail": repo}
     lower = repo.lower()
-    # 显式空 ProxyHandler，与 _http_get 一致：忽略 NAS 残留的代理环境变量
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         # 匿名 token：GHCR 对公共包发放 pull scope 的空权限 token
-        req = urllib.request.Request(
-            f"https://ghcr.io/token?scope=repository:{lower}:pull",
-            headers={"User-Agent": USER_AGENT})
-        with opener.open(req, timeout=timeout) as resp:
-            token = json.loads(resp.read().decode("utf-8", "replace")).get("token", "")
-        accept = ("application/vnd.docker.distribution.manifest.v2+json, "
-                  "application/vnd.oci.image.manifest.v1+json")
-        req = urllib.request.Request(
-            f"https://ghcr.io/v2/{lower}/manifests/latest",
-            headers={"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}",
-                     "Accept": accept})
-        with opener.open(req, timeout=timeout) as resp:
-            manifest = json.loads(resp.read().decode("utf-8", "replace"))
+        req_body = _http_get_bytes(
+            f"https://ghcr.io/token?scope=repository:{lower}:pull", timeout, "application/json")
+        token = json.loads(req_body.decode("utf-8", "replace")).get("token", "")
+        accept = ("application/vnd.oci.image.index.v1+json, "
+                  "application/vnd.docker.distribution.manifest.list.v2+json, "
+                  "application/vnd.oci.image.manifest.v1+json, "
+                  "application/vnd.docker.distribution.manifest.v2+json")
+        auth = {"Authorization": f"Bearer {token}"} if token else {}
+        manifest = json.loads(_http_get_bytes(
+            f"https://ghcr.io/v2/{lower}/manifests/latest", timeout, accept, auth))
+        # 多架构：latest 是 index，取 amd64 子 manifest（跳过 attestation 的 unknown 平台）
+        if isinstance(manifest.get("manifests"), list):
+            subs = manifest["manifests"]
+            sub = next((m for m in subs
+                        if (m.get("platform") or {}).get("architecture") == "amd64"),
+                       next((m for m in subs if m.get("platform")), None))
+            if not sub or not sub.get("digest"):
+                return {"ok": False, "reason": "bad_response", "detail": "索引里没有可用平台"}
+            manifest = json.loads(_http_get_bytes(
+                f"https://ghcr.io/v2/{lower}/manifests/{sub['digest']}", timeout, accept, auth))
         annotations = (manifest.get("config", {}).get("annotations") or {})
         annotations.update(manifest.get("annotations") or {})
         revision = str(annotations.get("org.opencontainers.image.revision", "")).strip()
         if not revision:
+            # 兜底：读镜像 config blob 的 OCI Labels
+            digest = (manifest.get("config") or {}).get("digest") or ""
+            if digest:
+                blob = json.loads(_http_get_bytes(
+                    f"https://ghcr.io/v2/{lower}/blobs/{digest}", timeout,
+                    "application/octet-stream", auth))
+                labels = (blob.get("config") or {}).get("Labels") or {}
+                revision = str(labels.get("org.opencontainers.image.revision", "")).strip()
+        if not revision:
             return {"ok": False, "reason": "no_revision",
-                    "detail": "latest 镜像没有 revision 注解（旧镜像）"}
+                    "detail": "latest 镜像没有 revision 注解或标签（旧镜像）"}
         return {"ok": True, "revision": revision}
     except urllib.error.HTTPError as exc:
         return {"ok": False, "reason": f"http_{exc.code}", "detail": str(exc.code)}

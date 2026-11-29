@@ -193,7 +193,7 @@ class ApkRemoteTest(unittest.TestCase):
         manifest = json.loads(APK_MANIFEST % (sha,))
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(updatecheck, "_http_get_bytes",
-                                   lambda url, timeout, accept="application/octet-stream, */*": APK_BYTES):
+                                   lambda url, timeout, accept="application/octet-stream, */*", headers=None: APK_BYTES):
                 got = updatecheck.download_apk_file(
                     "o/r", "main", manifest=manifest, dest_dir=Path(tmp))
             self.assertTrue(got["ok"])
@@ -210,7 +210,7 @@ class ApkRemoteTest(unittest.TestCase):
 
         manifest = json.loads(APK_MANIFEST % ("f" * 64,))
         with tempfile.TemporaryDirectory() as tmp:
-            def fake_bytes(url, timeout, accept="application/octet-stream, */*"):
+            def fake_bytes(url, timeout, accept="application/octet-stream, */*", headers=None):
                 if "jsdelivr" in url:
                     raise updatecheck._Fail("network", "getaddrinfo failed")
                 return APK_BYTES
@@ -238,7 +238,7 @@ class ApkRemoteTest(unittest.TestCase):
         sha = hashlib.sha256(APK_BYTES).hexdigest()
         manifest = json.loads(APK_MANIFEST % (sha,))
         with tempfile.TemporaryDirectory() as tmp:
-            def fake_bytes(url, timeout, accept="application/octet-stream, */*"):
+            def fake_bytes(url, timeout, accept="application/octet-stream, */*", headers=None):
                 if "raw.githubusercontent" in url:
                     raise updatecheck._Fail("http_404", "HTTP 404")
                 return APK_BYTES
@@ -248,6 +248,73 @@ class ApkRemoteTest(unittest.TestCase):
                     "o/r", "main", manifest=manifest, dest_dir=Path(tmp))
             self.assertTrue(got["ok"])
             self.assertEqual(got["source"], "jsdelivr")
+
+
+SHA = "1111111122222222333333334444444455555555"
+INDEX_JSON = ('{"mediaType":"application/vnd.oci.image.index.v1+json","manifests":'
+              '[{"digest":"sha256:abc","platform":{"architecture":"amd64","os":"linux"}},'
+              '{"digest":"sha256:att","platform":{"architecture":"unknown"}}]}')
+SUB_ANNOT = ('{"mediaType":"application/vnd.oci.image.manifest.v1+json",'
+             '"config":{"digest":"sha256:cfg","annotations":{}},'
+             '"annotations":{"org.opencontainers.image.revision":"%s"}}' % SHA)
+SUB_LABEL = '{"mediaType":"x","config":{"digest":"sha256:cfg"}}'
+LABEL_BLOB = '{"config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}' % SHA
+
+
+class GhcrRevisionTest(unittest.TestCase):
+    """ghcr_revision：多架构 index → amd64 子 manifest → 注解/Labels 双路径。"""
+
+    def _fake_bytes_factory(self, sub_manifest):
+        def fake_bytes(url, timeout, accept="application/octet-stream, */*", headers=None):
+            if "ghcr.io/token" in url:
+                return b'{"token":"t"}'
+            if url.endswith("/manifests/latest"):
+                return INDEX_JSON.encode()
+            if url.endswith("/manifests/sha256:abc"):
+                return sub_manifest.encode()
+            if url.endswith("/blobs/sha256:cfg"):
+                return LABEL_BLOB.encode()
+            raise updatecheck._Fail("http_404", "HTTP 404")
+        return fake_bytes
+
+    def test_revision_from_annotation(self):
+        with mock.patch.object(updatecheck, "_http_get_bytes",
+                               self._fake_bytes_factory(SUB_ANNOT)):
+            got = updatecheck.ghcr_revision("o/r")
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["revision"], SHA)
+
+    def test_revision_from_config_labels(self):
+        # 子 manifest 无注解 → 回退读 config blob 的 Labels
+        with mock.patch.object(updatecheck, "_http_get_bytes",
+                               self._fake_bytes_factory(SUB_LABEL)):
+            got = updatecheck.ghcr_revision("o/r")
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["revision"], SHA)
+
+    def test_no_revision_anywhere(self):
+        import json as _json
+        sub = '{"mediaType":"x","config":{"digest":"sha256:cfg"}}'
+        blob = '{"config":{"Labels":{}}}'
+        def fake_bytes(url, timeout, accept="application/octet-stream, */*", headers=None):
+            if "ghcr.io/token" in url:
+                return b'{"token":"t"}'
+            if url.endswith("/manifests/latest"):
+                return INDEX_JSON.encode()
+            if url.endswith("/manifests/sha256:abc"):
+                return sub.encode()
+            if url.endswith("/blobs/sha256:cfg"):
+                return blob.encode()
+            raise updatecheck._Fail("http_404", "HTTP 404")
+        with mock.patch.object(updatecheck, "_http_get_bytes", fake_bytes):
+            got = updatecheck.ghcr_revision("o/r")
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["reason"], "no_revision")
+
+    def test_bad_repo(self):
+        got = updatecheck.ghcr_revision("bad repo")
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["reason"], "bad_repo")
 
 
 if __name__ == "__main__":
