@@ -1,9 +1,9 @@
 {
-  "version_code": 1,
-  "version_name": "1.0",
-  "changelog": "首次发布：文字/文件/批量/原始打印，任务查询、设备状态与用量统计",
+  "version_code": 2,
+  "version_name": "1.1",
+  "changelog": "- 新增版本检测：启动后发现新版本会提示更新\n- 一键下载服务端内置的最新 APK 并安装",
   "apk_file": "home-print.apk",
   "published_at": "2026-11-29",
-  "sha256": "2a817c3d0d01c31deef073a6ac1af605d4a0e06e7e1381d6d206e58393601dc6",
-  "size": 38073
+  "sha256": "c9357de43105a61357acadc21abea79aa6585dc8bbf998a935d5b35cb17ad78f",
+  "size": 46237
 }
