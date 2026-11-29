@@ -22,8 +22,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 
 public class PrintActivity extends Activity {
     private static final int REQ_PICK = 1001;
@@ -34,7 +38,8 @@ public class PrintActivity extends Activity {
     private LinearLayout fileArea;
     private TextView tvFile, tvResult;
     private CheckBox cbFallback;
-    private Uri pickedUri;
+    /** 已选文件：支持单选、批量，以及微信/文件管理器「分享、打开方式」传进来的 Uri。 */
+    private final List<Uri> pickedUris = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -87,6 +92,10 @@ public class PrintActivity extends Activity {
 
         findViewById(R.id.btn_submit).setOnClickListener(v -> submit());
         loadServerDefaults();
+        // 从微信「转发 / 用其他应用打开」进来时，直接带入文件与打印类型
+        if (savedInstanceState == null) {
+            handleIncoming(getIntent());
+        }
     }
 
     /**
@@ -132,12 +141,66 @@ public class PrintActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req != REQ_PICK || res != RESULT_OK || data == null) return;
+        pickedUris.clear();
         if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
-            pickedUri = data.getClipData().getItemAt(0).getUri();
-            tvFile.setText("已选 " + data.getClipData().getItemCount() + " 个文件（批量）");
+            int n = data.getClipData().getItemCount();
+            for (int i = 0; i < n; i++) {
+                pickedUris.add(data.getClipData().getItemAt(i).getUri());
+            }
         } else if (data.getData() != null) {
-            pickedUri = data.getData();
-            tvFile.setText(displayName(pickedUri));
+            pickedUris.add(data.getData());
+        }
+        renderPicked();
+    }
+
+    /** 微信、网盘等 App「分享 / 打开方式」进来时，把 Uri 或文字带进表单，由用户确认后再提交。 */
+    private void handleIncoming(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream != null) {
+                pickedUris.clear();
+                pickedUris.add(stream);
+                spType.setSelection(1);
+                renderPicked();
+                Toast.makeText(this, "已接收分享文件，确认参数后点「提交打印」", Toast.LENGTH_LONG).show();
+            } else {
+                String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+                if (text != null && !text.trim().isEmpty()) {
+                    spType.setSelection(0);
+                    etText.setText(text);
+                    Toast.makeText(this, "已填入分享的文字", Toast.LENGTH_SHORT).show();
+                }
+            }
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null && !list.isEmpty()) {
+                pickedUris.clear();
+                pickedUris.addAll(list);
+                spType.setSelection(list.size() > 1 ? 2 : 1);
+                renderPicked();
+                Toast.makeText(this, "已接收 " + list.size() + " 个文件", Toast.LENGTH_SHORT).show();
+            }
+        } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
+            pickedUris.clear();
+            pickedUris.add(intent.getData());
+            spType.setSelection(1);
+            renderPicked();
+            Toast.makeText(this, "已打开文件，确认参数后点「提交打印」", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 选中状态回显：1 个显示文件名，多个提示批量。 */
+    private void renderPicked() {
+        if (pickedUris.isEmpty()) {
+            tvFile.setText("未选择");
+        } else if (pickedUris.size() == 1) {
+            tvFile.setText(displayName(pickedUris.get(0)));
+        } else {
+            tvFile.setText("已选 " + pickedUris.size() + " 个文件（批量）");
         }
     }
 
@@ -147,7 +210,7 @@ public class PrintActivity extends Activity {
             return;
         }
         int type = spType.getSelectedItemPosition();
-        if ((type == 1 || type == 2) && pickedUri == null) {
+        if ((type == 1 || type == 2) && pickedUris.isEmpty()) {
             Toast.makeText(this, "请先选择文件", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -202,9 +265,10 @@ public class PrintActivity extends Activity {
                 body.put("job_name", "Android 文字打印");
                 break;
             case 1: { // 文件
+                Uri one = pickedUris.get(0);
                 body.put("type", "file");
-                body.put("content", readBase64(pickedUri));
-                body.put("filename", displayName(pickedUri));
+                body.put("content", readBase64(one));
+                body.put("filename", displayName(one));
                 String range = etPageRange.getText().toString().replaceAll("\\s", "");
                 if (!range.isEmpty()) {
                     if (!range.matches("[0-9,\\-]+")) {
@@ -214,14 +278,20 @@ public class PrintActivity extends Activity {
                 }
                 break;
             }
-            case 2: // 批量
+            case 2: { // 批量：把选中的每个文件都发上去
                 JSONArray files = new JSONArray();
-                JSONObject one = new JSONObject();
-                one.put("content", readBase64(pickedUri));
-                one.put("filename", displayName(pickedUri));
-                files.put(one);
+                for (Uri uri : pickedUris) {
+                    JSONObject one = new JSONObject();
+                    one.put("content", readBase64(uri));
+                    one.put("filename", displayName(uri));
+                    files.put(one);
+                }
+                if (files.length() == 0) {
+                    throw new IllegalArgumentException("请先选择文件");
+                }
                 body.put("files", files);
                 break;
+            }
             case 3: // 原始字节
                 body.put("type", "raw");
                 body.put("content", normalizeRaw(etRaw.getText().toString()));
@@ -248,7 +318,7 @@ public class PrintActivity extends Activity {
     }
 
     private String readBase64(Uri uri) throws Exception {
-        try (InputStream is = getContentResolver().openInputStream(uri)) {
+        try (InputStream is = openStream(uri)) {
             if (is == null) throw new Exception("无法读取文件");
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
@@ -258,8 +328,21 @@ public class PrintActivity extends Activity {
         }
     }
 
+    /** content:// 走 ContentResolver，file:// 直接读文件（兼容部分旧分享来源）。 */
+    private InputStream openStream(Uri uri) throws Exception {
+        if ("file".equals(uri.getScheme())) {
+            return new FileInputStream(new File(uri.getPath()));
+        }
+        return getContentResolver().openInputStream(uri);
+    }
+
     private String displayName(Uri uri) {
         String name = "file";
+        if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+            String p = uri.getPath();
+            int slash = p.lastIndexOf('/');
+            return slash >= 0 ? p.substring(slash + 1) : p;
+        }
         try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);

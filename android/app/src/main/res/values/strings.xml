@@ -6,6 +6,7 @@
     <string name="device">设备</string>
     <string name="server_url">服务地址</string>
     <string name="mode_section">连接方式</string>
+    <string name="share_target">家庭打印</string>
     <string name="mode_remote">远程</string>
     <string name="mode_local">本地</string>
     <string name="remote_url">远程地址（公网）</string>

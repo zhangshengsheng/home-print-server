@@ -20,18 +20,23 @@ public class Config {
     private static final String K_KEY = "api_key";
     private static final String K_PRINTER = "printer";
     private static final String K_ADDR_REV = "addr_rev";
-    /** 地址默认值修订号：v1.8 把本地地址从域名改成局域网 IP，老配置自动跟着换。 */
-    private static final int ADDR_REV = 2;
+    /** 地址默认值修订号：v1.9 起两条地址都带宿主机端口 28090，老配置自动跟着换。 */
+    private static final int ADDR_REV = 3;
 
     public static final String MODE_REMOTE = "remote";
     public static final String MODE_LOCAL = "local";
 
-    /** 默认远程地址（公网反向代理） */
-    public static final String DEFAULT_REMOTE = "http://print.example.com";
-    /** 默认本地地址（局域网直连 NAS，端口与 docker-compose 的 28090 对应） */
-    public static final String DEFAULT_LOCAL = "http://192.0.2.160:28090";
-    /** v1.7 误写的本地默认值，仅用于迁移判断 */
-    private static final String LEGACY_LOCAL = "http://nas.example.com";
+    /** 默认远程地址（公网域名 + 宿主机端口） */
+    public static final String DEFAULT_REMOTE = "http://print.example.com:28090";
+    /** 默认本地地址（飞牛域名 + 宿主机端口，在家直连 NAS） */
+    public static final String DEFAULT_LOCAL = "http://nas.example.com:28090";
+    /** 历史版本写过的默认值，仅用于迁移判断；用户自己改过的不动。 */
+    private static final String[] LEGACY_REMOTE = {
+            "http://print.example.com", ""
+    };
+    private static final String[] LEGACY_LOCAL = {
+            "http://nas.example.com", "http://192.0.2.160:28090", ""
+    };
 
     private final SharedPreferences pref;
 
@@ -66,16 +71,29 @@ public class Config {
                 .apply();
     }
 
-    /** 已装 v1.7 的用户本地地址可能还是旧域名：仍是旧默认值才替换，用户自己填的不动。 */
+    /** 老配置里的默认值统一升级为带端口的新默认值；用户自己填的地址不覆盖。 */
     private void migrateAddressDefaults() {
         if (pref.getInt(K_ADDR_REV, 0) >= ADDR_REV) {
             return;
         }
+        String remote = normalize(pref.getString(K_REMOTE, ""));
         String local = normalize(pref.getString(K_LOCAL, ""));
-        if (local.isEmpty() || LEGACY_LOCAL.equals(local)) {
+        if (matchesAny(remote, LEGACY_REMOTE)) {
+            pref.edit().putString(K_REMOTE, DEFAULT_REMOTE).apply();
+        }
+        if (matchesAny(local, LEGACY_LOCAL)) {
             pref.edit().putString(K_LOCAL, DEFAULT_LOCAL).apply();
         }
         pref.edit().putInt(K_ADDR_REV, ADDR_REV).apply();
+    }
+
+    private static boolean matchesAny(String value, String[] candidates) {
+        for (String c : candidates) {
+            if (c.equals(value)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public String getMode() {

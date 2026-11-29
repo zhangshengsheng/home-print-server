@@ -23,7 +23,34 @@
             </intent-filter>
         </activity>
         <activity android:name=".SettingsActivity" android:exported="false" />
-        <activity android:name=".PrintActivity" android:exported="false" />
+        <!-- exported=true：接收微信/文件管理器「转发」「用其他应用打开」的 PDF、图片与文字 -->
+        <activity
+            android:name=".PrintActivity"
+            android:exported="true"
+            android:label="@string/share_target">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/plain" />
+                <!-- 微信对部分文件只给通用类型，不声明它就不会出现在分享面板 -->
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+        </activity>
         <activity android:name=".JobsActivity" android:exported="false" />
         <activity android:name=".BackupsActivity" android:exported="false" />
         <activity android:name=".DeviceActivity" android:exported="false" />
