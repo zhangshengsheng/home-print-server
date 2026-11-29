@@ -1,9 +1,9 @@
 {
-  "version_code": 2,
-  "version_name": "1.1",
-  "changelog": "- 新增版本检测：启动后发现新版本会提示更新\n- 一键下载服务端内置的最新 APK 并安装\n- 使用固定调试签名，保证后续版本可覆盖安装",
+  "version_code": 3,
+  "version_name": "1.2",
+  "changelog": "- 设备状态页改为结构化展示：在线状态、墨量百分比、固件版本、序列号、累计打印页数、卡纸次数、队列\n- 墨量数据来自打印机 HP LEDM 接口，真实读数为设备上报值",
   "apk_file": "home-print.apk",
   "published_at": "2026-11-29",
-  "sha256": "61b0e5d2d633dd11f93fe5955c79b2ac6d886b8f8e0713a741c40aff4996a037",
-  "size": 46221
+  "sha256": "8419b4956f314c713fc1f06254ca4a477d9870b50ab2b029607884ba2160e39b",
+  "size": 48137
 }
