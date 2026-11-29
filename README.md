@@ -626,6 +626,61 @@ APK 的更新链路和镜像绑在一起，因为安装包是**打进镜像**的
 
 也就是说：**只 push 不 pull，App 永远收不到新版本提示**，因为提示读的是镜像里的 `manifest.json`。
 
+### 8.5 预览：为什么放在服务端
+
+Web 和 App 都能看图看 PDF，但两边的渲染引擎不一样（浏览器内置 PDF 插件 vs Android `PdfRenderer`）。PDF 的页面几何由文件本身决定，所以两边看到的页数和比例是一致的；真正会出偏差的是**需要转换的格式**（Word/Excel/PPT），所以原则是：**转换只在服务端做一次，预览和打印共用同一份产物**。
+
+当前实现（V1.6.8）：
+
+| 环节 | 做法 |
+|---|---|
+| 解析 | `PyMuPDF` 读页数、纸张尺寸（mm）、是否横向；缺失时降级到镜像自带 `pdfinfo` |
+| 存储 | `data/previews/<preview_id>/`：`source.*`、`meta.json`、按需生成的 `page_XXX.png` 与 `thumb_XXX.jpg` |
+| 渲染 | 服务端逐页出 PNG，Web 用 `img`、App 用 `Bitmap`，两端看到的是同一批像素 |
+| 打印 | 提交时带 `preview_id` + `preview_sha256`，服务端校验哈希后**直接打印预览那份文件** |
+| 清理 | 默认保留 24 小时，后台每小时清理；被任务引用的文件因已复制到上传目录，不受影响 |
+
+接口（都需要 API Key，公网访问时尤其）：
+
+```bash
+# 1) 建预览（content 是 base64，和 /api/print 一致）
+curl -X POST -H "X-API-Key: 你的密钥" -H "Content-Type: application/json" \
+  -d '{"filename":"报告.pdf","content":"<base64>"}' \
+  http://NAS:28090/api/preview
+# 201 {"preview_id":"pv_ab12…","page_count":12,"page_size":{"width_mm":210,"height_mm":297},…}
+
+# 2) 取元信息 / 整页图 / 缩略图 / 整份 PDF
+curl -H "X-API-Key: …" http://NAS:28090/api/preview/pv_ab12
+curl -H "X-API-Key: …" -o p1.png  http://NAS:28090/api/preview/pv_ab12/pages/1
+curl -H "X-API-Key: …" -o t1.jpg  "http://NAS:28090/api/preview/pv_ab12/thumbnail?page=1"
+
+# 3) 用这份预览打印（不再传 content）
+curl -X POST -H "X-API-Key: …" -H "Content-Type: application/json" \
+  -d '{"type":"file","preview_id":"pv_ab12","preview_sha256":"<上一步的 sha256>","copies":2}' \
+  http://NAS:28090/api/print
+
+# 4) 删除 / 统计
+curl -X DELETE -H "X-API-Key: …" http://NAS:28090/api/preview/pv_ab12
+curl -H "X-API-Key: …" http://NAS:28090/api/preview/stats
+```
+
+**Office 文件目前不支持预览**，接口会返回 `415 unsupported_format` 并提示先转 PDF。不是没做，是刻意不做：LibreOffice 在 ARM NAS 上会让镜像增加 600~800MB、单文件转换 5~10 秒，收益和代价不成比例。真要支持，见下一节的扩展位。
+
+两个容易踩的点：
+
+- **`preview_sha256` 是防串味的**：用户在另一台设备改了文件、或预览后又换了文件，哈希对不上会返回 `409 preview_mismatch`，避免「看的是一份、打的是另一份」。
+- **`page_size` 是文档纸张，不是打印机能力**。打印机真实支持的纸张看 `/api/printers/{name}/capabilities`；两者不一致时以打印机为准（预览只反映文档本身）。
+
+可调参数（`docker-compose.yml`）：
+
+```yaml
+PREVIEW_TTL_HOURS: "24"      # 预览保留时长
+PREVIEW_RENDER_DPI: "110"    # 整页渲染清晰度，调高更清晰但 NAS 更吃力
+MAX_PDF_PAGES: "500"         # 单个 PDF 页数上限，超过直接拒绝预览
+```
+
+> PyMuPDF 是给这个项目引入的第一个第三方运行依赖（约 40MB）。要退回纯标准库，删掉 `Dockerfile` 里的 `pip install pymupdf` 即可，预览会自动降级到 `pdfinfo`（只有页数与首页尺寸，缩略图会不可用）。
+
 ---
 
 ## 九、常见问题

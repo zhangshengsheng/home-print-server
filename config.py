@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.6.7"
+VERSION = "1.6.8"
 
 
 def env(name: str, default: str) -> str:
@@ -106,7 +106,9 @@ UPLOADS_DIR = BASE_DIR / "uploads"
 TEMP_DIR = BASE_DIR / "temp"
 LOGS_DIR = BASE_DIR / "logs"
 BACKUPS_DIR = BASE_DIR / "backups"
-for _d in (DB_DIR, SCANS_DIR, UPLOADS_DIR, TEMP_DIR, LOGS_DIR, BACKUPS_DIR):
+# 预览目录：一次解析，Web/App 看的是服务端渲染的同一份，打印也用它
+PREVIEWS_DIR = BASE_DIR / "previews"
+for _d in (DB_DIR, SCANS_DIR, UPLOADS_DIR, TEMP_DIR, LOGS_DIR, BACKUPS_DIR, PREVIEWS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DB_DIR / "jobs.sqlite"
@@ -114,6 +116,12 @@ MAX_FILES_PER_BATCH = env_int("MAX_FILES_PER_BATCH", 20)
 MAX_BATCH_TOTAL_MB = env_float("MAX_BATCH_TOTAL_MB", 100)
 MAX_PDF_PAGES = env_int("MAX_PDF_PAGES", 500)
 MAX_SCAN_PAGES = env_int("MAX_SCAN_PAGES", 35)
+
+# ---------------- 预览（一次解析，预览与打印同源）----------------
+# 预览保留小时数：过期后自动清理，正在打印的会在清理前被跳过
+PREVIEW_TTL_HOURS = env_int("PREVIEW_TTL_HOURS", 24)
+# 整页渲染 DPI：110 在手机上看清晰，再高会让 NAS 渲染变慢
+PREVIEW_RENDER_DPI = env_int("PREVIEW_RENDER_DPI", 110)
 
 # ---------------- 保留与清理 ----------------
 JOB_RETENTION_DAYS = env_int("JOB_RETENTION_DAYS", 90)

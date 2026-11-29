@@ -167,6 +167,15 @@
   .preview-body pre{margin:0;padding:18px;color:#dbe6f5;font-size:12px;line-height:1.7;white-space:pre-wrap;word-break:break-word;width:100%;height:100%;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .preview-tip{flex:none;margin-top:10px;font-size:11px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
   .preview-hint{color:#dbe6f5;font-size:12.5px;line-height:1.8;padding:24px;text-align:center;max-width:420px}
+  /* 服务端渲染预览：大图 + 缩略图条 + 翻页 */
+  #pvPage{max-width:100%;max-height:100%;object-fit:contain;display:block;cursor:zoom-in;transition:transform .16s ease}
+  #pvPage.zoomed{max-width:none;max-height:none;cursor:zoom-out;transform:scale(1.7)}
+  .preview-thumbs{flex:none;display:flex;gap:8px;overflow-x:auto;padding:10px 2px 0;scrollbar-width:thin}
+  .preview-thumbs img{height:84px;flex:none;border-radius:8px;border:2px solid transparent;background:#fff;cursor:pointer;object-fit:contain}
+  .preview-thumbs img.on{border-color:#7FA6E8;box-shadow:0 0 0 3px rgba(127,166,232,.2)}
+  .preview-nav{flex:none;display:flex;align-items:center;justify-content:center;gap:14px;padding-top:10px}
+  .preview-nav .btn{padding:7px 14px;font-size:12px}
+  .preview-nav .btn:disabled{opacity:.4;cursor:not-allowed}
   .options{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
   .options-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
   .options-head h4{font-size:13px;margin:0;color:#3c4a5e}
@@ -638,6 +647,12 @@
       </button>
     </div>
     <div id="pvBody" class="preview-body"></div>
+    <div id="pvThumbs" class="preview-thumbs hidden"></div>
+    <div class="preview-nav">
+      <button id="pvPrev" class="btn btn-ghost hidden" type="button">上一页</button>
+      <span id="pvCounter" class="muted" style="font-size:11.5px"></span>
+      <button id="pvNext" class="btn btn-ghost hidden" type="button">下一页</button>
+    </div>
     <div class="preview-tip">
       <span id="pvTip"></span>
       <span>关闭后预览缓存自动释放</span>
@@ -752,8 +767,10 @@
     verifying: false,
     backups: [],
     previewUrl: null,
+    preview: null,
     pvUrl: null,
     pvRevoke: null,
+    pvBlobs: [],
   };
 
   const STATUS = {
@@ -1661,6 +1678,11 @@
     const info = $("fileInfo");
     const previewRow = $("previewRow");
     if (!$("previewModal").classList.contains("hidden")) closePreview();
+    // 换文件时，旧的服务端预览留着没意义，顺手删掉
+    if (state.preview && state.preview.id) {
+      api("/api/preview/" + state.preview.id, { method: "DELETE" }).catch(() => {});
+    }
+    state.preview = null;
     if (state.previewUrl) { URL.revokeObjectURL(state.previewUrl); state.previewUrl = null; }
     if (!file) {
       info.classList.add("hidden");
@@ -1695,13 +1717,42 @@
 
   function closePreview() {
     const body = $("pvBody");
-    if (body) body.innerHTML = "";
+    if (body) {
+      body.innerHTML = "";
+      body.style.alignItems = "";
+    }
     if (state.pvRevoke) {
       URL.revokeObjectURL(state.pvRevoke);
       state.pvRevoke = null;
     }
+    (state.pvBlobs || []).forEach((u) => URL.revokeObjectURL(u));
+    state.pvBlobs = [];
     state.pvUrl = null;
+    state.pvToken = null;
+    resetPreviewChrome();
     closeModal("previewModal");
+  }
+
+  /** 清空预览弹窗里的动态内容（大图、缩略图条、翻页按钮）。 */
+  function resetPreviewChrome() {
+    const thumbs = $("pvThumbs");
+    if (thumbs) {
+      thumbs.innerHTML = "";
+      thumbs.classList.add("hidden");
+    }
+    const body = $("pvBody");
+    if (body) {
+      body.innerHTML = "";
+      body.style.alignItems = "";
+    }
+    ["pvPrev", "pvNext"].forEach((id) => {
+      const el = $(id);
+      if (el) {
+        el.classList.add("hidden");
+        el.onclick = null;
+      }
+    });
+    $("pvCounter").textContent = "";
   }
 
   /** src 为 blob URL；revoke 传该 URL 表示关闭时释放，传 null 表示由调用方管理。 */
@@ -1709,6 +1760,7 @@
     if (state.pvRevoke && state.pvRevoke !== revoke) URL.revokeObjectURL(state.pvRevoke);
     state.pvRevoke = revoke || null;
     state.pvUrl = src;
+    resetPreviewChrome();
     $("pvTitle").textContent = name || "预览";
     $("pvSub").textContent = kind === "pdf" ? "PDF 由浏览器内置阅读器渲染，可在框内翻页、缩放"
       : kind === "image" ? "图片按比例适配窗口显示"
@@ -1743,7 +1795,122 @@
     openModal("previewModal");
   }
 
-  function openPreview() {
+  /**
+   * 创建服务端预览：同一文件只上传一次，之后提交打印直接引用 preview_id，
+   * 保证「用户看到的」和「真正打印的」是同一份文件。失败返回 null，由调用方降级。
+   */
+  async function ensurePreview() {
+    const f = state.file;
+    if (!f) return null;
+    if (state.preview && state.preview.file === f) return state.preview;
+    if (state.preview && state.preview.id) {
+      api("/api/preview/" + state.preview.id, { method: "DELETE" }).catch(() => {});
+      state.preview = null;
+    }
+    try {
+      const content = await fileToBase64(f);
+      const d = await api("/api/preview", {
+        method: "POST",
+        body: JSON.stringify({ filename: f.name, content }),
+      });
+      state.preview = { id: d.preview_id, sha256: d.sha256, meta: d, file: f };
+      return state.preview;
+    } catch (err) {
+      // 老服务端没有 /api/preview，或该格式不支持：静默降级到浏览器本地预览
+      return null;
+    }
+  }
+
+  function formatPageSize(sz) {
+    if (!sz) return "";
+    const w = Math.round(sz.width_mm);
+    const h = Math.round(sz.height_mm);
+    const name = (w === 210 && h === 297) ? "A4"
+      : (w === 148 && h === 210) ? "A5"
+      : (w === 176 && h === 250) ? "B5"
+      : (w === 105 && h === 148) ? "A6" : "";
+    return (name ? name + " · " : "") + w + "×" + h + " mm";
+  }
+
+  async function fetchPreviewBlob(url) {
+    const res = await fetch(url, { headers: state.apiKey ? { "X-API-Key": state.apiKey } : {} });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return res.blob();
+  }
+
+  /** 服务端渲染预览：大图 + 缩略图条 + 翻页，全部在弹窗内。 */
+  async function showServerPreview(pv) {
+    const meta = pv.meta || {};
+    const total = Math.max(1, meta.page_count || 1);
+    resetPreviewChrome();
+    $("pvTitle").textContent = meta.filename || "预览";
+    $("pvSub").textContent = "共 " + total + " 页 · "
+      + (formatPageSize(meta.page_size) || "纸张未知")
+      + (meta.mixed_sizes ? " · 各页尺寸不一致" : "");
+    $("pvTip").textContent = "由服务端渲染，与提交打印使用同一份文件";
+    $("pvBody").style.alignItems = "flex-start";
+
+    const img = document.createElement("img");
+    img.id = "pvPage";
+    img.alt = meta.filename || "预览";
+    img.addEventListener("click", () => img.classList.toggle("zoomed"));
+    $("pvBody").appendChild(img);
+
+    const thumbs = $("pvThumbs");
+    const nav = total > 1;
+    $("pvPrev").classList.toggle("hidden", !nav);
+    $("pvNext").classList.toggle("hidden", !nav);
+    const urlCache = new Map();
+    let current = 1;
+
+    async function go(page) {
+      const target = Math.min(Math.max(1, page), total);
+      current = target;
+      $("pvCounter").textContent = current + " / " + total;
+      $("pvPrev").disabled = current <= 1;
+      $("pvNext").disabled = current >= total;
+      img.classList.remove("zoomed");
+      try {
+        if (!urlCache.has(target)) {
+          const blob = await fetchPreviewBlob("/api/preview/" + pv.id + "/pages/" + target);
+          const url = URL.createObjectURL(blob);
+          state.pvBlobs.push(url);
+          urlCache.set(target, url);
+        }
+        if (current !== target) return;
+        img.src = urlCache.get(target);
+      } catch (err) {
+        $("pvTip").textContent = "第 " + target + " 页加载失败：" + err.message;
+      }
+      [...thumbs.querySelectorAll("img")].forEach((el, i) =>
+        el.classList.toggle("on", i === target - 1));
+    }
+    pv.go = go;
+    $("pvPrev").onclick = () => go(current - 1);
+    $("pvNext").onclick = () => go(current + 1);
+
+    // 缩略图最多 40 页，再多就不显示，避免一次发上百个请求
+    if (total > 1 && total <= 40) {
+      thumbs.classList.remove("hidden");
+      for (let i = 1; i <= total; i++) {
+        const t = document.createElement("img");
+        t.alt = "第 " + i + " 页";
+        t.loading = "lazy";
+        t.addEventListener("click", () => go(i));
+        thumbs.appendChild(t);
+        fetchPreviewBlob("/api/preview/" + pv.id + "/thumbnail?page=" + i)
+          .then((b) => {
+            const u = URL.createObjectURL(b);
+            state.pvBlobs.push(u);
+            t.src = u;
+          })
+          .catch(() => { t.style.opacity = ".35"; });
+      }
+    }
+    await go(1);
+  }
+
+  async function openPreview() {
     const file = state.file;
     if (!file) return;
     const kind = previewKind(file.name, file.type);
@@ -1751,8 +1918,26 @@
       toast("该格式暂不支持页面内预览", "err");
       return;
     }
+    resetPreviewChrome();
+    $("pvTitle").textContent = file.name;
+    $("pvSub").textContent = "正在上传并解析文件…";
+    $("pvTip").textContent = "";
+    $("pvBody").innerHTML = '<div class="preview-hint">正在生成预览，稍候…</div>';
+    openModal("previewModal");
+
+    // 用户可能在生成过程中关掉弹窗，用 token 防止它自己又弹出来
+    const token = {};
+    state.pvToken = token;
+    const pv = await ensurePreview();
+    if (state.pvToken !== token) return;
+    if (pv) {
+      await showServerPreview(pv);
+      return;
+    }
+    // 服务端预览不可用（老版本或格式受限）：退回浏览器本地渲染，仍然不跳出去
     if (!state.previewUrl) state.previewUrl = URL.createObjectURL(file);
-    showPreview(state.previewUrl, file.name, kind, null, "预览的是本机文件，尚未上传");
+    showPreview(state.previewUrl, file.name, kind, null,
+      "服务端预览不可用，已切换为浏览器本地预览");
   }
 
   async function previewBackup(id, name) {
@@ -1842,7 +2027,15 @@
         body.encoding = "raw";
       } else if (state.type === "file") {
         if (!state.file) throw new Error("请先选择文件");
-        body.content = await fileToBase64(state.file);
+        label.textContent = "准备文件…";
+        const pv = await ensurePreview();
+        if (pv) {
+          // 预览过就用预览里的那份，服务端会再校验 SHA-256
+          body.preview_id = pv.id;
+          body.preview_sha256 = pv.sha256;
+        } else {
+          body.content = await fileToBase64(state.file);
+        }
         body.filename = state.file.name;
       } else {
         body.content = rawToBase64($("raw").value);

@@ -28,6 +28,7 @@ import archive
 import config
 import inkmonitor as ink
 import printer
+import preview
 import security
 import settings
 import updatecheck
@@ -243,6 +244,24 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_binary(self, data: bytes, mime: str,
+                     filename: str = "", inline: bool = True, cache_seconds: int = 0):
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        if filename:
+            disposition = "inline" if inline else "attachment"
+            self.send_header("Content-Disposition",
+                             f'{disposition}; filename="{security.sanitize_filename(filename)}"')
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if cache_seconds > 0:
+            # 预览内容不可变（preview_id 绑定一个文件），可放心短缓存
+            self.send_header("Cache-Control", f"private, max-age={cache_seconds}")
+        else:
+            self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _download(self, path: Path, filename: str,
                   mime: str = "application/octet-stream"):
         data = path.read_bytes()
@@ -288,15 +307,16 @@ class Handler(BaseHTTPRequestHandler):
             return ok
         return not is_public  # 未带密钥：只有内网可豁免
 
-    def _body(self) -> dict:
+    def _body(self, max_mb: float | None = None) -> dict:
         try:
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             raise invalid_parameter("Content-Length 无效")
         if n <= 0:
             raise invalid_parameter("请求体为空")
-        if n > config.MAX_BODY_MB * 1024 * 1024:
-            raise payload_too_large(f"请求体超过 {config.MAX_BODY_MB} MB")
+        limit_mb = config.MAX_BODY_MB if max_mb is None else max_mb
+        if n > limit_mb * 1024 * 1024:
+            raise payload_too_large(f"请求体超过 {limit_mb:.0f} MB")
         try:
             data = json.loads(self.rfile.read(n).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -432,6 +452,11 @@ class Handler(BaseHTTPRequestHandler):
                 ], "queued_count": store.queued_count()})
             if method == "POST" and path == "/api/print":
                 return self._send(202, self._submit_print(query))
+            # ---- 预览：Web/App 看的是服务端渲染的同一份，打印也用它 ----
+            if method == "POST" and path == "/api/preview":
+                return self._send(201, self._create_preview())
+            if path.startswith("/api/preview/"):
+                return self._preview_route(method, path, query)
             if method == "POST" and path == "/api/print/batch":
                 return self._send(202, self._submit_batch(query))
             if method == "POST" and path == "/api/scan":
@@ -525,8 +550,70 @@ class Handler(BaseHTTPRequestHandler):
                 raise invalid_parameter("type=raw 不允许发送 PDF/Office/图片，请使用 type=file")
         return path
 
+    # ---- 预览：一次解析，Web / App 看到的是服务端同一份，打印也用它 ----
+
+    @staticmethod
+    def _public_meta(meta: dict) -> dict:
+        """对外结构：去掉服务端绝对路径，补前端要用的 URL（都需带鉴权头访问）。"""
+        pid = str(meta.get("preview_id", ""))
+        out = {k: v for k, v in meta.items() if k != "source_path"}
+        out["urls"] = {
+            "meta": f"/api/preview/{pid}",
+            "document": f"/api/preview/{pid}/document.pdf",
+            "page": f"/api/preview/{pid}/pages/{{page}}",
+            "thumbnail": f"/api/preview/{pid}/thumbnail?page={{page}}",
+        }
+        return out
+
+    def _create_preview(self) -> dict:
+        # base64 会把体积放大 1.33 倍，按解码后的上限放宽请求体
+        payload = self._body(max_mb=config.MAX_BODY_MB * 1.45)
+        filename = security.sanitize_filename(str(payload.get("filename", "")), "preview.pdf")
+        try:
+            data = base64.b64decode(str(payload.get("content", "")), validate=True)
+        except (binascii.Error, ValueError):
+            raise invalid_parameter("content 不是合法 base64")
+        try:
+            meta = preview.create(filename, data)
+        except preview.PreviewError as e:
+            raise ApiError(e.status, e.code, e.message, e.extra)
+        log(f"预览 {meta['preview_id']} 已创建：{filename} "
+            f"{meta['page_count']} 页 {meta['page_size']['width_mm']}×{meta['page_size']['height_mm']}mm")
+        return self._public_meta(meta)
+
+    def _preview_route(self, method: str, path: str, query: dict):
+        rest = unquote(path[len("/api/preview/"):])
+        parts = rest.split("/")
+        pid = parts[0] if parts else ""
+        if len(parts) == 1 and pid == "stats" and method == "GET":
+            return self._send(200, preview.stats())
+        try:
+            if len(parts) == 1:
+                if method == "GET":
+                    return self._send(200, self._public_meta(preview.get(pid)))
+                if method == "DELETE":
+                    return self._send(200, {"deleted": preview.delete(pid), "preview_id": pid})
+                raise ApiError(405, "method_not_allowed", "不支持的方法")
+            if len(parts) == 2 and parts[1] == "document.pdf":
+                data, name = preview.document_pdf(pid)
+                return self._send_binary(data, "application/pdf", name,
+                                         inline=True, cache_seconds=300)
+            if len(parts) == 3 and parts[1] == "pages":
+                data = preview.render_page(pid, int(parts[2]))
+                return self._send_binary(data, "image/png", cache_seconds=3600)
+            if len(parts) == 2 and parts[1] == "thumbnail":
+                page_no = int((query.get("page") or ["1"])[0] or 1)
+                data = preview.render_thumb(pid, page_no)
+                mime = "image/jpeg" if data[:2] == b"\xff\xd8" else "image/png"
+                return self._send_binary(data, mime, cache_seconds=3600)
+            raise ApiError(404, "not_found", "接口不存在")
+        except preview.PreviewError as e:
+            raise ApiError(e.status, e.code, e.message, e.extra)
+        except (TypeError, ValueError):
+            raise invalid_parameter("页码必须是整数")
+
     def _submit_print(self, query: dict) -> dict:
-        payload = self._body()
+        payload = self._body(max_mb=config.MAX_BODY_MB * 1.45)
         info = self._validate_common(payload)
         idempotency_key = self.headers.get("Idempotency-Key", "").strip()[:200]
         req_hash = security.request_hash(payload)
@@ -542,7 +629,23 @@ class Handler(BaseHTTPRequestHandler):
             raise queue_full()
 
         type_ = info["type"]
-        if type_ == "text":
+        preview_meta = None
+        preview_id = str(payload.get("preview_id", "")).strip()
+        if preview_id:
+            # 用预览时确认过的那份文件打印，杜绝「预览 A、实际打 B」
+            if type_ != "file":
+                raise invalid_parameter("preview_id 仅适用于 type=file")
+            try:
+                data, preview_meta = preview.source_bytes(preview_id)
+            except preview.PreviewError as e:
+                raise ApiError(e.status, e.code, e.message, e.extra)
+            expect = str(payload.get("preview_sha256", "")).strip().lower()
+            if expect and expect != str(preview_meta.get("sha256", "")).lower():
+                raise ApiError(409, "preview_mismatch",
+                               "文件内容与预览时不一致，请重新预览后再提交")
+            filename = security.sanitize_filename(
+                str(preview_meta.get("filename") or "preview.pdf"), "preview.pdf")
+        elif type_ == "text":
             encoding = str(payload.get("encoding", "base64")).lower()
             if encoding == "base64":
                 try:
@@ -572,7 +675,12 @@ class Handler(BaseHTTPRequestHandler):
             security.validate_callback_url(str(payload["callback_url"]))
 
         path = self._write_upload(data, filename, type_)
-        info["params"]["page_count"] = self._page_count(path) if type_ == "file" else 1
+        if preview_meta:
+            info["params"]["page_count"] = preview_meta.get("page_count", 1)
+            info["params"]["preview_id"] = preview_meta["preview_id"]
+            info["params"]["preview_sha256"] = preview_meta["sha256"]
+        else:
+            info["params"]["page_count"] = self._page_count(path) if type_ == "file" else 1
 
         job_id = secrets.token_hex(8)
         store.create_job({
@@ -604,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._job_response(store.get_job(job_id))
 
     def _submit_batch(self, query: dict) -> dict:
-        payload = self._body()
+        payload = self._body(max_mb=config.MAX_BATCH_TOTAL_MB * 1.45)
         files = payload.get("files")
         if not isinstance(files, list) or not files:
             raise invalid_parameter("files 必须是非空数组")

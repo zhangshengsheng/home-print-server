@@ -63,8 +63,11 @@ def main():
     for var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
         env.pop(var, None)
 
+    # 日志写文件而不是 PIPE：服务端 print 到满的管道会阻塞，测试会莫名超时
+    log_path = DATA + "-server.log"
+    log_file = open(log_path, "w", encoding="utf-8", errors="replace")
     proc = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=log_file, stderr=subprocess.STDOUT, text=True)
     try:
         for _ in range(50):
             try:
@@ -74,7 +77,8 @@ def main():
                 time.sleep(0.3)
         else:
             print("服务未启动")
-            print(proc.stdout.read()[:2000])
+            log_file.flush()
+            print(open(log_path, encoding="utf-8", errors="replace").read()[-2000:])
             return 1
 
         print("=== 默认设置 ===")
@@ -217,6 +221,10 @@ def main():
                    "在页面内预览"):
             check(f"首页含 {kw}", kw in html)
         check("预览不再 window.open 新标签", "window.open(state.previewUrl" not in html)
+        # 服务端预览：页数、纸张、翻页、缩略图
+        for kw in ("ensurePreview", "showServerPreview", "formatPageSize",
+                   "pvThumbs", "pvPrev", "pvNext", "preview_sha256"):
+            check(f"首页含 {kw}", kw in html)
         # 参数值中文映射：none 应显示为单面
         check("单双面 none 显示为中文单面", 'none: "单面"' in html)
         check("颜色 color 显示为中文彩色", 'color: "彩色"' in html)
@@ -226,10 +234,10 @@ def main():
     finally:
         proc.terminate()
         try:
-            out = proc.communicate(timeout=10)[0]
+            proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
-            out = ""
+        log_file.close()
         shutil.rmtree(DATA, ignore_errors=True)
 
 

@@ -120,6 +120,14 @@ services:
       UPDATE_CHECK_TIMEOUT: "5"
       UPDATE_CHECK_TTL: "300"
 
+      # ===== 预览（Web/App 共用服务端渲染结果）=====
+      # 预览保留小时数；过期自动清理，正在打印的不受影响
+      PREVIEW_TTL_HOURS: "24"
+      # 整页渲染 DPI：110 手机上看已清晰，调高更清晰但 NAS 更吃力
+      PREVIEW_RENDER_DPI: "110"
+      # 单个 PDF 页数上限
+      MAX_PDF_PAGES: "500"
+
       TZ: "Asia/Shanghai"
 
     volumes:

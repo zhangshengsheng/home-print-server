@@ -11,6 +11,7 @@ from pathlib import Path
 
 import archive
 import config
+import preview
 import printer
 import security
 import settings
@@ -193,8 +194,11 @@ class WorkerManager:
         # 回调失败不改变任务终态
 
     def _cleanup_loop(self):
+        first = True
         while not self._stop.is_set():
-            self._stop.wait(config.CLEANUP_INTERVAL_SECONDS)
+            if not first:
+                self._stop.wait(config.CLEANUP_INTERVAL_SECONDS)
+            first = False
             if self._stop.is_set():
                 return
             try:
@@ -202,7 +206,8 @@ class WorkerManager:
                 result = self.store.cleanup(config.JOB_RETENTION_DAYS)
                 keep_days = settings.get("files", "keep_days", 365)
                 archived = archive.cleanup(int(keep_days))
-                log(f"清理完成: {result} 备份清理: {archived}")
+                expired_previews = preview.purge_expired()
+                log(f"清理完成: {result} 备份清理: {archived} 过期预览: {expired_previews}")
             except Exception as e:
                 log(f"清理异常: {e}")
 

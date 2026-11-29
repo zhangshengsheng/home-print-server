@@ -22,8 +22,12 @@ ENV BUILD_SHA=${BUILD_SHA} \
     BUILD_TIME=${BUILD_TIME} \
     IMAGE_REF="ghcr.io/zhangshengsheng/home-print-server:latest"
 
+# PyMuPDF：预览用的 PDF 解析与逐页渲染（ARM64 官方有 manylinux wheel，无需编译）
+# poppler-utils 仍然保留，作为 PyMuPDF 不可用时的降级解析路径
+RUN pip install --no-cache-dir "pymupdf==1.24.14"
+
 WORKDIR /app
-COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py settings.py archive.py printer.py worker.py updatecheck.py app.py entrypoint.sh ./
+COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py settings.py archive.py preview.py printer.py worker.py updatecheck.py app.py entrypoint.sh ./
 COPY web/ ./web/
 COPY apk/ ./apk/
 RUN chmod +x entrypoint.sh
