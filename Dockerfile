@@ -27,7 +27,7 @@ ENV BUILD_SHA=${BUILD_SHA} \
 RUN pip install --no-cache-dir "pymupdf==1.24.14"
 
 WORKDIR /app
-COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py settings.py archive.py preview.py printer.py worker.py updatecheck.py app.py entrypoint.sh ./
+COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py settings.py archive.py preview.py backup.py printer.py worker.py updatecheck.py app.py entrypoint.sh ./
 COPY web/ ./web/
 COPY apk/ ./apk/
 RUN chmod +x entrypoint.sh

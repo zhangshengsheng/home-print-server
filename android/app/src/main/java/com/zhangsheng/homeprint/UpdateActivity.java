@@ -43,6 +43,7 @@ public class UpdateActivity extends Activity {
     }
 
     private void download() {
+        tvStatus.setTextColor(getResources().getColor(R.color.text));
         tvStatus.setText("正在获取版本信息…");
         new Thread(() -> {
             try {
@@ -73,13 +74,15 @@ public class UpdateActivity extends Activity {
                 }
                 main.post(() -> {
                     progress.setProgress(100);
+                    tvStatus.setTextColor(getResources().getColor(R.color.ok));
                     tvStatus.setText("下载完成 v" + versionName + "（"
-                            + (apkFile.length() / 1024) + " KB），点击安装");
+                            + (apkFile.length() / 1024) + " KB），校验通过，点击安装");
                     btnInstall.setEnabled(true);
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? e.toString() : e.getMessage();
                 main.post(() -> {
+                    tvStatus.setTextColor(getResources().getColor(R.color.danger));
                     tvStatus.setText("更新失败：" + msg);
                     progress.setProgress(0);
                 });

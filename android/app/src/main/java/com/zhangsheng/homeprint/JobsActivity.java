@@ -1,12 +1,15 @@
 package com.zhangsheng.homeprint;
 
 import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -22,9 +25,9 @@ public class JobsActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ApiClient api;
     private ListView list;
-    private TextView tvDetail, tvHint;
-    private ArrayAdapter<String> adapter;
-    private List<String> jobIds = new ArrayList<>();
+    private TextView tvDetail, tvHint, tvEmpty;
+    private JobAdapter adapter;
+    private List<JSONObject> jobs = new ArrayList<>();
     private String selectedId;
 
     @Override
@@ -35,14 +38,16 @@ public class JobsActivity extends Activity {
         list = findViewById(R.id.list_jobs);
         tvDetail = findViewById(R.id.tv_detail);
         tvHint = findViewById(R.id.tv_hint);
-        adapter = new ArrayAdapter<>(this, R.layout.list_item_job, R.id.tv_job, new ArrayList<>());
+        tvEmpty = findViewById(R.id.tv_empty);
+        adapter = new JobAdapter();
         list.setAdapter(adapter);
+        list.setEmptyView(tvEmpty);
 
         findViewById(R.id.btn_refresh).setOnClickListener(v -> refresh());
         list.setOnItemClickListener((parent, view, pos, id) -> {
-            if (pos >= jobIds.size()) return;
-            selectedId = jobIds.get(pos);
-            tvHint.setText("已选中任务");
+            if (pos >= jobs.size()) return;
+            selectedId = jobs.get(pos).optString("job_id", "");
+            tvHint.setText("已选中任务，可点击下方按钮取消");
             loadDetail(selectedId);
         });
         findViewById(R.id.btn_cancel).setOnClickListener(v -> cancelSelected());
@@ -55,25 +60,16 @@ public class JobsActivity extends Activity {
             try {
                 JSONObject o = new JSONObject(api.request("/api/jobs?limit=30", "GET", null));
                 JSONArray arr = o.optJSONArray("jobs");
-                List<String> lines = new ArrayList<>();
-                jobIds = new ArrayList<>();
+                List<JSONObject> items = new ArrayList<>();
                 if (arr != null) {
                     for (int i = 0; i < arr.length(); i++) {
-                        JSONObject j = arr.getJSONObject(i);
-                        String id = j.optString("job_id", "");
-                        jobIds.add(id);
-                        lines.add(id.substring(0, Math.min(8, id.length())) + "  "
-                                + j.optString("status", "?") + "  "
-                                + j.optString("type", "?") + "  "
-                                + j.optString("filename", j.optString("job_name", "")));
+                        items.add(arr.optJSONObject(i));
                     }
                 }
-                final List<String> f = lines;
                 main.post(() -> {
-                    adapter.clear();
-                    adapter.addAll(f);
+                    jobs = items;
                     adapter.notifyDataSetChanged();
-                    tvDetail.setText("共 " + f.size() + " 个任务");
+                    tvDetail.setText("共 " + items.size() + " 个任务");
                 });
             } catch (Exception e) {
                 main.post(() -> tvDetail.setText("加载失败：" + e.getMessage()));
@@ -81,34 +77,103 @@ public class JobsActivity extends Activity {
         }).start();
     }
 
+    /** 状态 → 中文标签。 */
+    private static String statusLabel(String s) {
+        if (s == null) return "未知";
+        switch (s) {
+            case "queued": return "排队中";
+            case "preparing": return "准备中";
+            case "submitted": return "已提交";
+            case "printing": return "打印中";
+            case "completed": return "已完成";
+            case "failed": return "失败";
+            case "cancelled": return "已取消";
+            case "cancel_requested": return "取消中";
+            case "unknown": return "待确认";
+            default: return s;
+        }
+    }
+
+    /** 状态 → [徽章文字色, 徽章底色]。 */
+    private static int[] statusColors(String s) {
+        if (s == null) s = "";
+        switch (s) {
+            case "completed": return new int[]{R.color.ok, R.color.ok_soft};
+            case "failed": return new int[]{R.color.danger, R.color.danger_soft};
+            case "unknown": return new int[]{R.color.warn, R.color.warn_soft};
+            case "queued": case "cancelled": return new int[]{R.color.text_muted, R.color.surface_sunken};
+            case "preparing": case "submitted": case "printing": case "cancel_requested":
+                return new int[]{R.color.brand, R.color.brand_soft};
+            default: return new int[]{R.color.text_muted, R.color.surface_sunken};
+        }
+    }
+
+    /** 任务类型 → 中文标签。 */
+    private static String typeLabel(String t) {
+        if (t == null) return "文件";
+        switch (t) {
+            case "file": return "文件";
+            case "text": return "文本";
+            case "raw": return "原始流";
+            case "batch": return "批量合并";
+            case "print": return "打印";
+            default: return t;
+        }
+    }
+
+    /** created_at（ISO）→ 紧凑的「MM-dd HH:mm」。 */
+    private static String shortTime(String iso) {
+        if (iso == null || iso.length() < 16) return iso == null ? "" : iso;
+        return iso.substring(5, 16).replace("T", " ");
+    }
+
     private void loadDetail(String id) {
         new Thread(() -> {
             try {
                 JSONObject o = new JSONObject(api.request("/api/jobs/" + id, "GET", null));
-                String text = "任务ID: " + o.optString("job_id", "")
-                        + "\n状态: " + o.optString("status", "?")
-                        + " / " + o.optString("stage", "")
-                        + "\n类型: " + o.optString("type", "")
-                        + "\n份数: " + o.optInt("copies", 1)
-                        + "\n创建: " + o.optString("created_at", "")
-                        + "\n更新: " + o.optString("updated_at", "");
+                String status = o.optString("status", "?");
+                StringBuilder text = new StringBuilder();
+                text.append("状态：").append(statusLabel(status))
+                        .append("（").append(o.optString("status", "")).append("）");
+                if (o.optString("stage", "").length() > 0) {
+                    text.append(" · ").append(o.optString("stage", ""));
+                }
+                text.append("\n任务ID：").append(o.optString("job_id", ""))
+                        .append("\n类型：").append(o.optString("type", ""))
+                        .append(" · 份数：").append(o.optInt("copies", 1))
+                        .append("\n创建：").append(shortTime(o.optString("created_at", "")))
+                        .append(" · 更新：").append(shortTime(o.optString("updated_at", "")));
                 if (o.has("error_code") && !o.optString("error_code").isEmpty()) {
-                    text += "\n错误: " + o.optString("error_code") + " " + o.optString("error_message");
+                    text.append("\n错误：").append(o.optString("error_code"))
+                            .append(" ").append(o.optString("error_message"));
                 }
                 JSONArray ev = o.optJSONArray("events");
                 if (ev != null && ev.length() > 0) {
-                    text += "\n事件:";
+                    text.append("\n事件：");
                     for (int i = 0; i < ev.length(); i++) {
-                        text += "\n  " + ev.optJSONObject(i).optString("event", "")
-                                + " " + ev.optJSONObject(i).optString("created_at", "");
+                        JSONObject e = ev.optJSONObject(i);
+                        text.append("\n  · ").append(shortTime(e.optString("created_at", "")))
+                                .append("  ").append(e.optString("event", ""));
                     }
                 }
-                final String result = text;
-                main.post(() -> tvDetail.setText(result));
+                final String result = text.toString();
+                main.post(() -> {
+                    tvDetail.setText(result);
+                    tvDetail.setTextColor(statusColorValue(status));
+                });
             } catch (Exception e) {
                 main.post(() -> tvDetail.setText("查询失败：" + e.getMessage()));
             }
         }).start();
+    }
+
+    private int statusColorValue(String status) {
+        try {
+            int[] pair = statusColors(status);
+            return getResources().getColor(pair[0]);
+        } catch (Exception e) {
+            return Color.DKGRAY;
+        }
     }
 
     private void cancelSelected() {
@@ -120,7 +185,7 @@ public class JobsActivity extends Activity {
             try {
                 api.request("/api/jobs/" + selectedId, "DELETE", null);
                 main.post(() -> {
-                    Toast.makeText(this, "已取消", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "已请求取消", Toast.LENGTH_SHORT).show();
                     selectedId = null;
                     refresh();
                 });
@@ -129,6 +194,49 @@ public class JobsActivity extends Activity {
                         Toast.LENGTH_LONG).show());
             }
         }).start();
+    }
+
+    /** 任务卡片适配器：文件名 + 元信息 + 彩色状态徽章。 */
+    private class JobAdapter extends BaseAdapter {
+        @Override
+        public int getCount() { return jobs.size(); }
+
+        @Override
+        public Object getItem(int position) { return jobs.get(position); }
+
+        @Override
+        public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            if (v == null) {
+                v = LayoutInflater.from(JobsActivity.this)
+                        .inflate(R.layout.list_item_job, parent, false);
+            }
+            JSONObject j = jobs.get(position);
+            String status = j.optString("status", "");
+
+            TextView name = v.findViewById(R.id.tv_job_name);
+            TextView meta = v.findViewById(R.id.tv_job_meta);
+            TextView chip = v.findViewById(R.id.tv_job_status);
+
+            String filename = j.optString("filename", j.optString("job_name", ""));
+            name.setText(filename.isEmpty() ? j.optString("job_id", "任务") : filename);
+            meta.setText(typeLabel(j.optString("type", "")) + " · "
+                    + "×" + j.optInt("copies", 1) + " · " + shortTime(j.optString("created_at", "")));
+            chip.setText(statusLabel(status));
+
+            try {
+                int[] pair = statusColors(status);
+                chip.setTextColor(getResources().getColor(pair[0]));
+                GradientDrawable bg = (GradientDrawable) chip.getBackground().mutate();
+                bg.setColor(getResources().getColor(pair[1]));
+            } catch (Exception ignore) {
+                // 主题异常时保持默认样式
+            }
+            return v;
+        }
     }
 
     @Override

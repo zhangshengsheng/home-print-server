@@ -246,3 +246,45 @@ def check(repo, branch="main", token="", custom_url="", timeout=5):
     return {"ok": False, "reason": reason, "attempts": attempts,
             "source": "", "source_label": "", "sha": "", "version": "",
             "message": "", "date": "", "html_url": ""}
+
+
+def ghcr_revision(repo, timeout=8):
+    """F-54：读 GHCR latest 镜像的 org.opencontainers.image.revision 注解。
+
+    GitHub main 有新提交 ≠ 镜像已经发布：Actions 构建那几分钟里 pull 到的还是旧镜像，
+    只比提交号会误报「可升级」。此函数返回 GHCR latest 实际构建自的提交号：
+      {"ok": True, "revision": "<40位sha>"}   公共包匿名 token 即可查询
+      {"ok": False, "reason": "...", "detail": "..."}
+    """
+    repo = (repo or "").strip("/")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        return {"ok": False, "reason": "bad_repo", "detail": repo}
+    lower = repo.lower()
+    # 显式空 ProxyHandler，与 _http_get 一致：忽略 NAS 残留的代理环境变量
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        # 匿名 token：GHCR 对公共包发放 pull scope 的空权限 token
+        req = urllib.request.Request(
+            f"https://ghcr.io/token?scope=repository:{lower}:pull",
+            headers={"User-Agent": USER_AGENT})
+        with opener.open(req, timeout=timeout) as resp:
+            token = json.loads(resp.read().decode("utf-8", "replace")).get("token", "")
+        accept = ("application/vnd.docker.distribution.manifest.v2+json, "
+                  "application/vnd.oci.image.manifest.v1+json")
+        req = urllib.request.Request(
+            f"https://ghcr.io/v2/{lower}/manifests/latest",
+            headers={"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}",
+                     "Accept": accept})
+        with opener.open(req, timeout=timeout) as resp:
+            manifest = json.loads(resp.read().decode("utf-8", "replace"))
+        annotations = (manifest.get("config", {}).get("annotations") or {})
+        annotations.update(manifest.get("annotations") or {})
+        revision = str(annotations.get("org.opencontainers.image.revision", "")).strip()
+        if not revision:
+            return {"ok": False, "reason": "no_revision",
+                    "detail": "latest 镜像没有 revision 注解（旧镜像）"}
+        return {"ok": True, "revision": revision}
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "reason": f"http_{exc.code}", "detail": str(exc.code)}
+    except Exception as exc:
+        return {"ok": False, "reason": "network", "detail": str(exc)[:120]}

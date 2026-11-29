@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.6.8"
+VERSION = "1.6.9"
 
 
 def env(name: str, default: str) -> str:
@@ -118,10 +118,36 @@ MAX_PDF_PAGES = env_int("MAX_PDF_PAGES", 500)
 MAX_SCAN_PAGES = env_int("MAX_SCAN_PAGES", 35)
 
 # ---------------- 预览（一次解析，预览与打印同源）----------------
-# 预览保留小时数：过期后自动清理，正在打印的会在清理前被跳过
+# 预览保留小时数：过期后自动清理，被未终结任务引用的会跳过（F-48）
 PREVIEW_TTL_HOURS = env_int("PREVIEW_TTL_HOURS", 24)
 # 整页渲染 DPI：110 在手机上看清晰，再高会让 NAS 渲染变慢
 PREVIEW_RENDER_DPI = env_int("PREVIEW_RENDER_DPI", 110)
+# ---- V1.4 F-50 预览资源限制 ----
+# 单个预览文件上限（MB）；默认沿用 MAX_BODY_MB
+PREVIEW_MAX_FILE_MB = env_float("PREVIEW_MAX_FILE_MB", MAX_BODY_MB)
+# 单页渲染像素上限（宽×高），超限自动调低 DPI，防止超大页面撑爆内存
+PREVIEW_MAX_PAGE_PIXELS = env_int("PREVIEW_MAX_PAGE_PIXELS", 6_000_000)
+# 单页渲染预算秒数；超过即记录 slow_render 告警（线程渲染无法强杀，只能预警与限并发）
+PREVIEW_RENDER_TIMEOUT_SECONDS = env_int("PREVIEW_RENDER_TIMEOUT_SECONDS", 30)
+# 同时渲染的页数上限（信号量）；此前全局串行锁会被一个慢渲染阻塞所有预览接口
+PREVIEW_MAX_CONCURRENT = env_int("PREVIEW_MAX_CONCURRENT", 2)
+# 预览目录总占用软上限（MB），超限拒绝新建预览
+PREVIEW_MAX_TOTAL_MB = env_float("PREVIEW_MAX_TOTAL_MB", 1024)
+# 单来源（IP）TTL 内可持有的预览数量上限
+PREVIEW_MAX_PER_CLIENT = env_int("PREVIEW_MAX_PER_CLIENT", 10)
+
+# ---------------- 幂等与去重（V1.4 F-46）----------------
+# Idempotency-Key 有效窗口；过期后同键可重新创建任务
+IDEMPOTENCY_TTL_HOURS = env_int("IDEMPOTENCY_TTL_HOURS", 24)
+# 无幂等键时，同文件+份数+打印机的未失败任务在该窗口内视为重复提交；0 关闭
+DUPLICATE_WINDOW_MINUTES = env_int("DUPLICATE_WINDOW_MINUTES", 5)
+
+# ---------------- 数据备份（V1.4 F-55）----------------
+BACKUP_ENABLED = env_bool("BACKUP_ENABLED", True)
+# 自动备份间隔小时数（worker 清理循环里按此判断是否到期）
+BACKUP_INTERVAL_HOURS = env_int("BACKUP_INTERVAL_HOURS", 24)
+# 备份保留天数（按备份目录名日期判断）
+BACKUP_KEEP_DAYS = env_int("BACKUP_KEEP_DAYS", 7)
 
 # ---------------- 保留与清理 ----------------
 JOB_RETENTION_DAYS = env_int("JOB_RETENTION_DAYS", 90)

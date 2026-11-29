@@ -59,6 +59,28 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_archives_job ON archives(job_id);
             """
         )
+        _migrate_relative_paths(conn)
+
+
+def _migrate_relative_paths(conn: sqlite3.Connection) -> None:
+    """V1.4：存量记录的 stored_path 是绝对路径，迁移/换卷后会全部 missing。
+    统一改为相对 BACKUPS_DIR 的路径；_row_to_dict 解析时再拼回。"""
+    root = str(config.BACKUPS_DIR)
+    rows = conn.execute(
+        "SELECT id, stored_path FROM archives WHERE stored_path LIKE ?", (root + "%",)
+    ).fetchall()
+    changed = 0
+    for row in rows:
+        rel = Path(row["stored_path"]).relative_to(root).as_posix()
+        conn.execute("UPDATE archives SET stored_path=? WHERE id=?", (rel, row["id"]))
+        changed += 1
+    if changed:
+        print(f"[ARCHIVE] 已迁移 {changed} 条备份记录为相对路径", flush=True)
+
+
+def _resolve(stored_path: str) -> Path:
+    p = Path(stored_path)
+    return p if p.is_absolute() else config.BACKUPS_DIR / p
 
 
 def _sha256(path: Path) -> str:
@@ -91,7 +113,7 @@ def save(src: Path, *, filename: str = "", job_id: str | None = None,
             "id": uuid.uuid4().hex[:12],
             "created_at": created.isoformat(timespec="seconds"),
             "filename": display,
-            "stored_path": str(stored),
+            "stored_path": stored.relative_to(config.BACKUPS_DIR).as_posix(),
             "size": stored.stat().st_size,
             "sha256": _sha256(stored),
             "job_id": job_id,
@@ -125,7 +147,7 @@ def attach_job(archive_id: str | None, job_id: str) -> None:
 
 def _row_to_dict(row: sqlite3.Row) -> dict:
     item = dict(row)
-    path = Path(item["stored_path"])
+    path = _resolve(item["stored_path"])
     item["exists"] = path.is_file()
     item["size_mb"] = round(item["size"] / 1048576, 2)
     return item
@@ -162,7 +184,7 @@ def delete(archive_id: str) -> bool:
     item = get(archive_id)
     if not item:
         return False
-    path = Path(item["stored_path"])
+    path = _resolve(item["stored_path"])
     # 只允许删除备份目录内的文件，避免被构造路径删掉系统文件
     try:
         if path.resolve().is_relative_to(config.BACKUPS_DIR.resolve()):
@@ -183,7 +205,7 @@ def cleanup(keep_days: int) -> dict:
     with _LOCK, _connect() as conn:
         rows = conn.execute("SELECT id, stored_path FROM archives WHERE created_at < ?", (cutoff,)).fetchall()
         for row in rows:
-            path = Path(row["stored_path"])
+            path = _resolve(row["stored_path"])
             try:
                 if path.resolve().is_relative_to(config.BACKUPS_DIR.resolve()):
                     path.unlink(missing_ok=True)

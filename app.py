@@ -10,6 +10,7 @@ V1.2 关键变化：
 """
 import base64
 import binascii
+import hashlib
 import hmac
 import json
 import platform
@@ -25,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import archive
+import backup
 import config
 import inkmonitor as ink
 import printer
@@ -218,13 +220,22 @@ class Handler(BaseHTTPRequestHandler):
     server_version = f"HomePrint/{config.VERSION}"
 
     def log_message(self, fmt, *args):
+        # F-53：访问日志不打印 query string，防止 ALLOW_QUERY_KEY 开启时 ?key= 泄漏进日志
+        args = tuple(str(a).split("?")[0] if i == 0 and isinstance(a, str) else a
+                     for i, a in enumerate(args))
         log("%s - %s" % (self.address_string(), fmt % args))
 
-    def _send(self, code: int, obj: dict):
+    def _send(self, code: int, obj: dict, extra_headers: list | None = None):
+        # F-53：成功响应统一带 request_id，客户端可用 X-Request-ID 关联与排障
+        if isinstance(obj, dict) and "request_id" not in obj and getattr(self, "_rid", ""):
+            obj = {**obj, "request_id": self._rid}
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for name, value in extra_headers:
+                self.send_header(name, value)
         # 安全响应头：防 MIME 嗅探、防点击劫持、防缓存敏感数据
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -343,6 +354,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path, query = parsed.path, parse_qs(parsed.query)
         rid = self._request_id()
+        self._rid = rid  # F-53：成功响应也会带上，客户端可用 X-Request-ID 关联
         try:
             if method == "GET" and path == "/health":
                 return self._send(200, {
@@ -427,7 +439,10 @@ class Handler(BaseHTTPRequestHandler):
                 item = archive.get(m.group(1))
                 if not item or not item["exists"]:
                     raise ApiError(404, "not_found", "备份文件不存在或已被清理")
-                stored = Path(item["stored_path"]).resolve()
+                # stored_path 为相对 BACKUPS_DIR 的路径（V1.4 起兼容旧绝对路径记录）
+                stored_raw = Path(item["stored_path"])
+                stored = (stored_raw if stored_raw.is_absolute()
+                          else config.BACKUPS_DIR / stored_raw).resolve()
                 if not stored.is_relative_to(config.BACKUPS_DIR.resolve()):
                     raise ApiError(403, "forbidden", "非法路径")
                 return self._download(stored, item["filename"])
@@ -469,6 +484,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._job_detail(unquote(path[len("/api/jobs/"):])))
             if method == "DELETE" and path.startswith("/api/jobs/"):
                 return self._send(200, self._cancel_job(unquote(path[len("/api/jobs/"):])))
+            # F-47：unknown 任务人工修订（A-44）
+            m = re.fullmatch(r"/api/jobs/([0-9a-f]+)/confirm", path)
+            if method == "POST" and m:
+                return self._send(200, self._confirm_job(m.group(1)))
+            # F-55：数据库备份状态 / 立即备份 / 完整性校验
+            if method == "GET" and path == "/api/admin/backup":
+                return self._send(200, backup.status())
+            if method == "POST" and path == "/api/admin/backup":
+                return self._send(200, backup.backup_now())
+            m = re.fullmatch(r"/api/admin/backup/verify", path)
+            if method == "POST" and m:
+                payload = self._body(max_mb=1)
+                return self._send(200, backup.verify(str(payload.get("dir", "")).strip()))
             if method == "GET" and path.startswith("/api/scan/"):
                 return self._send(200, self._job_detail(unquote(path[len("/api/scan/"):]), expect_scan=True))
             m = re.fullmatch(r"/api/printers/([^/]+)/capabilities", path)
@@ -477,9 +505,16 @@ class Handler(BaseHTTPRequestHandler):
                                                                 refresh="refresh=1" in query))
             raise ApiError(404, "not_found", "接口不存在")
         except ApiError as e:
-            self._send(e.http_status, e.to_dict(rid))
+            headers = []
+            if e.http_status == 429:
+                retry_after = 60
+                details = e.details if isinstance(e.details, dict) else {}
+                if details.get("retry_after_seconds"):
+                    retry_after = int(details["retry_after_seconds"])
+                headers.append(("Retry-After", str(retry_after)))
+            self._send(e.http_status, e.to_dict(rid), extra_headers=headers)
         except Exception as e:
-            log(f"未处理异常: {type(e).__name__}: {e}")
+            log(f"[{rid}] 未处理异常: {type(e).__name__}: {e}")
             self._send(500, internal_error().to_dict(rid))
 
     def do_GET(self):
@@ -574,7 +609,7 @@ class Handler(BaseHTTPRequestHandler):
         except (binascii.Error, ValueError):
             raise invalid_parameter("content 不是合法 base64")
         try:
-            meta = preview.create(filename, data)
+            meta = preview.create(filename, data, client=getattr(self, "_client_ip", ""))
         except preview.PreviewError as e:
             raise ApiError(e.status, e.code, e.message, e.extra)
         log(f"预览 {meta['preview_id']} 已创建：{filename} "
@@ -616,13 +651,16 @@ class Handler(BaseHTTPRequestHandler):
         payload = self._body(max_mb=config.MAX_BODY_MB * 1.45)
         info = self._validate_common(payload)
         idempotency_key = self.headers.get("Idempotency-Key", "").strip()[:200]
+        force_new = bool(payload.get("force_new", False))
         req_hash = security.request_hash(payload)
 
-        if idempotency_key:
-            existing = store.find_idempotency(idempotency_key, req_hash)
+        # ---- F-46：幂等（唯一索引 + TTL + 并发兜底）----
+        if idempotency_key and not force_new:
+            existing = store.find_idempotency(idempotency_key, req_hash,
+                                              ttl_hours=config.IDEMPOTENCY_TTL_HOURS)
+            if existing and existing.get("__conflict__"):
+                raise idempotency_conflict("相同 Idempotency-Key 对应不同请求内容")
             if existing:
-                if existing["request_hash"] != req_hash:
-                    raise idempotency_conflict("相同 Idempotency-Key 对应不同请求内容")
                 return self._job_response(existing, reused=True)
 
         if store.queued_count() >= config.MAX_QUEUE_LENGTH:
@@ -630,21 +668,30 @@ class Handler(BaseHTTPRequestHandler):
 
         type_ = info["type"]
         preview_meta = None
+        print_data: bytes | None = None
         preview_id = str(payload.get("preview_id", "")).strip()
         if preview_id:
             # 用预览时确认过的那份文件打印，杜绝「预览 A、实际打 B」
             if type_ != "file":
                 raise invalid_parameter("preview_id 仅适用于 type=file")
+            # F-49：SHA-256 从可选变必填，用户确认的就是即将打印的
+            expect = str(payload.get("preview_sha256", "")).strip().lower()
+            if not expect:
+                raise invalid_parameter(
+                    "带 preview_id 提交时必须携带 preview_sha256（预览响应中有）")
             try:
                 data, preview_meta = preview.source_bytes(preview_id)
             except preview.PreviewError as e:
                 raise ApiError(e.status, e.code, e.message, e.extra)
-            expect = str(payload.get("preview_sha256", "")).strip().lower()
-            if expect and expect != str(preview_meta.get("sha256", "")).lower():
+            if expect != str(preview_meta.get("sha256", "")).lower():
                 raise ApiError(409, "preview_mismatch",
                                "文件内容与预览时不一致，请重新预览后再提交")
             filename = security.sanitize_filename(
                 str(preview_meta.get("filename") or "preview.pdf"), "preview.pdf")
+            # F-49：图片任务固定用服务端排版好的 document.pdf（Web 预览的就是这份），
+            # 避免「预览是 A4 排版、CUPS 自己排另一版」的所见非所印
+            if preview_meta.get("format") == "image":
+                print_data, _ = preview.document_pdf(preview_id)
         elif type_ == "text":
             encoding = str(payload.get("encoding", "base64")).lower()
             if encoding == "base64":
@@ -674,100 +721,219 @@ class Handler(BaseHTTPRequestHandler):
         if payload.get("callback_url"):
             security.validate_callback_url(str(payload["callback_url"]))
 
-        path = self._write_upload(data, filename, type_)
-        if preview_meta:
-            info["params"]["page_count"] = preview_meta.get("page_count", 1)
-            info["params"]["preview_id"] = preview_meta["preview_id"]
-            info["params"]["preview_sha256"] = preview_meta["sha256"]
+        # F-46：无幂等键时的短窗重复提交保护（同文件+份数+打印机）；
+        # force_new=true 表示用户明确要再打一份
+        if not idempotency_key and not force_new and type_ in ("file", "text"):
+            dup = store.find_duplicate(
+                hashlib.sha256(data).hexdigest(), info["copies"],
+                str(payload.get("printer") or config.PRINTER_NAME),
+                config.DUPLICATE_WINDOW_MINUTES)
+            if dup:
+                return self._job_response(dup, reused=True)
+
+        printer_name = str(payload.get("printer") or config.PRINTER_NAME)
+        if print_data is not None:
+            # 打印文件 = 服务端排版 PDF（与预览同一份）
+            path = self._write_upload(print_data, f"document_{preview_id}.pdf", "file")
+            params_for_task = {**info["params"],
+                               "source_sha256": preview_meta["sha256"],
+                               "document_sha256": hashlib.sha256(print_data).hexdigest(),
+                               "printed_document": True}
         else:
-            info["params"]["page_count"] = self._page_count(path) if type_ == "file" else 1
+            path = self._write_upload(data, filename, type_)
+            params_for_task = dict(info["params"])
+            if type_ == "file":
+                params_for_task["source_sha256"] = hashlib.sha256(data).hexdigest()
+        if preview_meta:
+            params_for_task["page_count"] = preview_meta.get("page_count", 1)
+            params_for_task["preview_id"] = preview_meta["preview_id"]
+            params_for_task["preview_sha256"] = preview_meta["sha256"]
+            params_for_task["preview_format"] = preview_meta.get("format")
+        else:
+            params_for_task["page_count"] = self._page_count(path) if type_ == "file" else 1
 
         job_id = secrets.token_hex(8)
-        store.create_job({
+        job = {
             "job_id": job_id,
-            "idempotency_key": idempotency_key,
+            "idempotency_key": idempotency_key or None,
             "request_hash": req_hash,
             "type": "print",
             "status": "queued",
             "status_source": "api",
             "stage": "queued",
-            "printer": str(payload.get("printer") or config.PRINTER_NAME),
+            "printer": printer_name,
             "filename": path.name,
             "file_path": str(path),
             "file_sha256": security.sha256_file(path),
-            "file_size": len(data),
+            "file_size": len(print_data if print_data is not None else data),
             "file_type": info["type"],
             "copies": info["copies"],
-            "params_json": info["params"],
+            "params_json": params_for_task,
             "client_reference": str(payload.get("client_reference", ""))[:200],
             "callback_url": str(payload.get("callback_url", "")),
             "callback_status": "pending" if payload.get("callback_url") else None,
-        })
-        log(f"任务 {job_id} 已登记 type={info['type']}")
+        }
+        if idempotency_key:
+            created, existing = store.insert_job_idempotent(job)
+            if not created and existing and not existing.get("__conflict__"):
+                # 并发同键：唯一索引兜底，返回已存在的任务
+                if existing.get("request_hash") != req_hash:
+                    raise idempotency_conflict("相同 Idempotency-Key 对应不同请求内容")
+                return self._job_response(existing, reused=True)
+        else:
+            store.create_job(job)
+        log(f"任务 {job_id} 已登记 type={info['type']}"
+            + ("（打印 document.pdf）" if print_data is not None else ""))
         archived = archive.save(path, filename=filename, job_id=job_id, file_type=info["type"],
-                                pages=info["params"].get("page_count"),
-                                printer=str(payload.get("printer") or config.PRINTER_NAME))
+                                pages=params_for_task.get("page_count"),
+                                printer=printer_name)
         if archived:
             log(f"任务 {job_id} 原件已备份 archive={archived['id']} ({archived['size']} bytes)")
         return self._job_response(store.get_job(job_id))
 
     def _submit_batch(self, query: dict) -> dict:
+        """V1.4 F-51：batch_id + 逐文件明细（batch_items）+ 幂等 + skip_invalid。
+
+        语义保持「合并为一份 PDF 打印」（审计决策 4）：顺序由 seq 保证，逐文件
+        status 记录 merged / skipped_invalid / failed；整体打印状态由合并 job 承载。
+        """
         payload = self._body(max_mb=config.MAX_BATCH_TOTAL_MB * 1.45)
+        idempotency_key = self.headers.get("Idempotency-Key", "").strip()[:200]
+        req_hash = security.request_hash(payload)
+        if idempotency_key:
+            existing = store.find_idempotency(idempotency_key, req_hash,
+                                              ttl_hours=config.IDEMPOTENCY_TTL_HOURS)
+            if existing and existing.get("__conflict__"):
+                raise idempotency_conflict("相同 Idempotency-Key 对应不同批次内容")
+            if existing:
+                return self._job_response(existing, reused=True)
+        if store.queued_count() >= config.MAX_QUEUE_LENGTH:
+            raise queue_full()
+
         files = payload.get("files")
         if not isinstance(files, list) or not files:
             raise invalid_parameter("files 必须是非空数组")
         if len(files) > config.MAX_FILES_PER_BATCH:
             raise payload_too_large(f"批量文件数超过 {config.MAX_FILES_PER_BATCH}")
-        if store.queued_count() >= config.MAX_QUEUE_LENGTH:
-            raise queue_full()
         fail_fast = bool(payload.get("fail_fast", True))
-        written: list[Path] = []
+        skip_invalid = str(payload.get("mode", "")) == "skip_invalid"
+        written: list[tuple[int, Path]] = []   # (files 下标, 落盘路径)
+        items: list[dict] = []
         total = 0
-        for item in files:
-            try:
-                data = base64.b64decode(str(item.get("content", "")), validate=True)
-            except (binascii.Error, ValueError):
-                if fail_fast:
-                    raise invalid_parameter("批量文件 content 不是合法 base64")
-                continue
-            total += len(data)
-            if total > config.MAX_BATCH_TOTAL_MB * 1024 * 1024:
-                raise payload_too_large("批量文件总大小超限")
-            written.append(self._write_upload(data, str(item.get("filename", "file.pdf")), "file"))
-        if not written:
-            raise unsupported_format("没有可用文件")
-        for p in written:
-            kind, _, _ = security.detect_file_kind(p)
-            if p.suffix.lower() != ".pdf" or kind != "pdf":
-                raise unsupported_format(f"批量合并仅支持 PDF，无法处理 {p.name}")
-        merged = config.UPLOADS_DIR / f"batch_{secrets.token_hex(12)}.pdf"
-        if not config.DRY_RUN:
-            r = subprocess.run(["pdfunite"] + [str(p) for p in written] + [str(merged)],
-                               capture_output=True, text=True, timeout=120)
-            if r.returncode != 0:
-                raise unsupported_format("PDF 合并失败", {"detail": r.stderr[:300]})
-        else:
-            merged.write_bytes(written[0].read_bytes())
-        params = {k: payload[k] for k in payload if k in (
-            "duplex", "media_size", "color_mode", "print_quality", "copies", "allow_fallback")}
-        params = with_print_defaults(params)
-        self._validate_common({"type": "file", **params})
-        params["page_count"] = self._page_count(merged)
-        job_id = secrets.token_hex(8)
-        store.create_job({
-            "job_id": job_id, "type": "batch", "status": "queued", "status_source": "api",
-            "printer": str(payload.get("printer") or config.PRINTER_NAME),
-            "filename": merged.name, "file_path": str(merged), "file_size": merged.stat().st_size,
-            "copies": int(payload.get("copies") or settings.get("print", "copies", 1)),
-            "params_json": params,
-            "client_reference": str(payload.get("client_reference", ""))[:200],
-        })
-        for p in written:
-            p.unlink(missing_ok=True)
-        archive.save(merged, filename=f"批量合并_{job_id}.pdf", job_id=job_id, file_type="batch",
-                     pages=params.get("page_count"),
-                     printer=str(payload.get("printer") or config.PRINTER_NAME))
-        return self._job_response(store.get_job(job_id))
+        merged: Path | None = None     # 在 try 前初始化，finally 安全引用
+        committed = False              # 任务登记成功后才为 True
+        try:
+            for idx, item in enumerate(files):
+                name = str(item.get("filename", f"file{idx + 1}.pdf"))
+                try:
+                    data = base64.b64decode(str(item.get("content", "")), validate=True)
+                except (binascii.Error, ValueError):
+                    if fail_fast:
+                        raise invalid_parameter(
+                            f"第 {idx + 1} 个文件 content 不是合法 base64")
+                    items.append({"seq": idx, "filename": name, "status": "failed",
+                                  "error": "base64 解码失败"})
+                    continue
+                total += len(data)
+                if total > config.MAX_BATCH_TOTAL_MB * 1024 * 1024:
+                    raise payload_too_large("批量文件总大小超限")
+                # 先落盘，再用 pdfinfo 逐文件校验（poppler 的 pdfinfo 不支持 stdin）
+                path = self._write_upload(data, name, "file")
+                written.append((idx, path))
+                pages = None
+                if not config.DRY_RUN:
+                    try:
+                        pinfo = subprocess.run(["pdfinfo", str(path)], capture_output=True,
+                                               text=True, timeout=20)
+                        m = re.search(r"Pages:\s+(\d+)", pinfo.stdout)
+                        pages = int(m.group(1)) if m else None
+                        if pinfo.returncode != 0:
+                            msg = f"不是有效 PDF（{(pinfo.stderr or '').strip()[:120]}）"
+                            if skip_invalid:
+                                items.append({"seq": idx, "filename": name, "size": len(data),
+                                              "status": "skipped_invalid", "error": msg})
+                                continue
+                            raise unsupported_format(f"无法处理 {name}：{msg}")
+                    except (FileNotFoundError, subprocess.TimeoutExpired):
+                        pass  # poppler 缺失时退回魔数检测
+                items.append({"seq": idx, "filename": name,
+                              "sha256": hashlib.sha256(data).hexdigest(),
+                              "size": len(data), "pages": pages, "status": "merged"})
+            if not written:
+                raise unsupported_format("没有可用文件")
+            for idx, p in written:
+                kind, _, _ = security.detect_file_kind(p)
+                if p.suffix.lower() != ".pdf" or kind != "pdf":
+                    if skip_invalid:
+                        next(it for it in items if it["seq"] == idx).update(
+                            status="skipped_invalid", error="魔数检测不是 PDF")
+                        continue
+                    raise unsupported_format(f"批量合并仅支持 PDF，无法处理 {p.name}")
+            written = [(i, p) for i, p in written
+                       if next((it for it in items if it["seq"] == i), {}).get("status") == "merged"]
+            if not written:
+                raise unsupported_format("所有文件均无效，无法合并")
+
+            merged = config.UPLOADS_DIR / f"batch_{secrets.token_hex(12)}.pdf"
+            if not config.DRY_RUN:
+                r = subprocess.run(["pdfunite"] + [str(p) for _, p in written] + [str(merged)],
+                                   capture_output=True, text=True, timeout=120)
+                if r.returncode != 0:
+                    raise unsupported_format("PDF 合并失败", {"detail": r.stderr[:300]})
+            else:
+                merged.write_bytes(written[0][1].read_bytes())
+
+            params = {k: payload[k] for k in payload if k in (
+                "duplex", "media_size", "color_mode", "print_quality", "copies", "allow_fallback")}
+            params = with_print_defaults(params)
+            self._validate_common({"type": "file", **params})
+            params["page_count"] = self._page_count(merged)
+            batch_id = "b" + secrets.token_hex(10)
+            job_id = secrets.token_hex(8)
+            job = {
+                "job_id": job_id, "idempotency_key": idempotency_key or None,
+                "request_hash": req_hash, "type": "batch", "status": "queued",
+                "status_source": "api", "stage": "queued",
+                "printer": str(payload.get("printer") or config.PRINTER_NAME),
+                "filename": merged.name, "file_path": str(merged),
+                "file_sha256": security.sha256_file(merged),
+                "file_size": merged.stat().st_size,
+                "copies": int(payload.get("copies") or settings.get("print", "copies", 1)),
+                "params_json": params,
+                "client_reference": str(payload.get("client_reference", ""))[:200],
+                "batch_id": batch_id,
+            }
+            if idempotency_key:
+                created, existing = store.insert_job_idempotent(job)
+                if not created and existing and not existing.get("__conflict__"):
+                    if existing.get("request_hash") != req_hash:
+                        raise idempotency_conflict("相同 Idempotency-Key 对应不同批次内容")
+                    return self._job_response(existing, reused=True)
+            else:
+                store.create_job(job)
+            committed = True
+            store.add_batch_items(batch_id, items)
+            log(f"批量任务 {job_id}（batch={batch_id}）已登记："
+                f"{len([i for i in items if i['status'] == 'merged'])}/{len(files)} 个文件合并")
+            archive.save(merged, filename=f"批量合并_{batch_id}.pdf", job_id=job_id,
+                         file_type="batch", pages=params.get("page_count"),
+                         printer=job["printer"])
+            resp = self._job_response(store.get_job(job_id))
+            resp["batch_id"] = batch_id
+            resp["items"] = store.get_batch_items(batch_id)
+            resp["item_counts"] = store.batch_counts(batch_id)
+            return resp
+        finally:
+            # F-51：任务未成功登记时，本次落盘的临时文件与合并稿立即清理（不留垃圾）
+            if not committed:
+                for _, p in written:
+                    p.unlink(missing_ok=True)
+                if merged is not None:
+                    merged.unlink(missing_ok=True)
+            elif not config.DRY_RUN:
+                # 已登记：被合并的原件不再需要，只保留合并稿
+                for _, p in written:
+                    p.unlink(missing_ok=True)
 
     def _page_count(self, path: Path) -> int:
         if config.DRY_RUN:
@@ -879,6 +1045,25 @@ class Handler(BaseHTTPRequestHandler):
         if result == "cannot_cancel":
             raise invalid_job_state("任务已处于终态，不能取消")
         return {"job_id": jid, "cancel_result": result, "status_url": f"/api/jobs/{jid}"}
+
+    def _confirm_job(self, jid: str) -> dict:
+        """F-47：把 unknown 任务人工修订为 completed / failed（仅 unknown 可修订）。"""
+        payload = self._body(max_mb=1)
+        decision = str(payload.get("decision", "")).strip().lower()
+        note = str(payload.get("note", "")).strip()[:300]
+        if decision not in ("completed", "failed"):
+            raise invalid_parameter("decision 只能是 completed / failed")
+        job = store.get_job(jid)
+        if not job:
+            raise job_not_found(jid)
+        if job["status"] != "unknown":
+            raise invalid_job_state(
+                f"只有 unknown 状态的任务可以人工确认（当前 {job['status']}）")
+        ok = store.confirm_unknown(jid, decision, note)
+        if not ok:
+            raise invalid_job_state("确认失败，任务状态已变化")
+        log(f"任务 {jid} 人工确认 → {decision}（{note or '无备注'}）")
+        return {"job_id": jid, "status": decision, "confirmed": True}
 
     # ---- 内置 Android 客户端分发 ----
     def _apk_path(self) -> tuple[Path, dict]:
@@ -1077,15 +1262,38 @@ class Handler(BaseHTTPRequestHandler):
             same = True
             compare_by = "unknown"
 
+        # F-54：GitHub main 有新提交 ≠ 镜像已发布。核对 GHCR latest 的 revision 注解，
+        # Actions 构建期间（revision 落后于 main）不误报可升级，避免用户 pull 到旧镜像。
+        ghcr_info = {"checked": False, "revision": "", "revision_short": "",
+                     "image_matches_commit": None}
+        image_publishing = False
+        if compare_by == "commit" and remote_sha and not same:
+            ghcr = updatecheck.ghcr_revision(config.GITHUB_REPO,
+                                             timeout=config.UPDATE_CHECK_TIMEOUT)
+            if ghcr.get("ok"):
+                rev = str(ghcr.get("revision", ""))
+                ghcr_info = {
+                    "checked": True,
+                    "revision": rev,
+                    "revision_short": rev[:7],
+                    "image_matches_commit": rev[:12] == remote_sha[:12],
+                }
+                if rev[:12] != remote_sha[:12]:
+                    image_publishing = True
+
         if same:
             message = ("已是最新，镜像与 GitHub main 一致（%s）。" % local_sha[:7]
                        if compare_by == "commit"
                        else "已是最新（远端 V%s，本地 V%s）。" % (remote_version, config.VERSION))
+        elif image_publishing:
+            message = ("GitHub main 已有新提交，但 GHCR 上的 latest 镜像还在构建中"
+                       "（镜像是 %s，目标是 %s）。稍等几分钟再检查，构建完成后 pull 才能拿到新版。"
+                       % (ghcr_info.get("revision_short") or "?", remote_sha[:7]))
+        elif compare_by == "commit":
+            message = ("GitHub main 已有新提交，重新 pull 镜像即可更新服务端（含内置 APK）。")
         else:
-            message = ("GitHub main 已有新提交，重新 pull 镜像即可更新服务端（含内置 APK）。"
-                       if compare_by == "commit"
-                       else "远端 V%s 与本地 V%s 不一致，重新 pull 镜像即可更新。"
-                            % (remote_version, config.VERSION))
+            message = ("远端 V%s 与本地 V%s 不一致，重新 pull 镜像即可更新。"
+                       % (remote_version, config.VERSION))
 
         result = {
             **base,
@@ -1101,7 +1309,10 @@ class Handler(BaseHTTPRequestHandler):
             "html_url": got.get("html_url") or commits_url,
             "compare_url": (f"https://github.com/{config.GITHUB_REPO}/compare/"
                             f"{local_sha[:12]}...{remote_sha[:12]}") if remote_sha else "",
-            "update_available": not same,
+            # 镜像仍在构建中时不算可升级，防止 pull 拿到旧镜像
+            "update_available": not same and not image_publishing,
+            "image_publishing": image_publishing,
+            "ghcr": ghcr_info,
             "attempts": got.get("attempts", []),
             "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "message": message,
@@ -1132,8 +1343,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     recovery = store.recover_on_startup()
+    # F-47：submitted/printing 任务对照 CUPS 复核，能确认的确认，不能的转 unknown
+    cups_recovery = worker.recover_with_cups()
     problems = worker.preflight()
-    log(f"服务启动，任务恢复: {recovery}")
+    log(f"服务启动，任务恢复: {recovery} CUPS复核: {cups_recovery}")
     log(f"鉴权模式：内网免密钥网段={config.LOCAL_NETWORKS or '无(全部需密钥)'}；"
         f"可信代理={config.TRUSTED_PROXIES or '无'}；公网标记={config.PUBLIC_MARKER or '未启用'}；"
         f"公网禁止?key={config.PUBLIC_DENY_QUERY_KEY}")

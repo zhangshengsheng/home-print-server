@@ -161,7 +161,8 @@ def main():
 
         print("=== 打印联动 ===")
         st, job = call("/api/print", "POST", {
-            "type": "file", "preview_id": pid, "copies": 1,
+            "type": "file", "preview_id": pid, "preview_sha256": meta.get("sha256", ""),
+            "copies": 1,
         })
         check("用 preview_id 提交打印 202", st == 202, (st, job))
         jid = job.get("job_id", "")

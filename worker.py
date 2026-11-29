@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 import archive
+import backup
 import config
 import preview
 import printer
@@ -91,6 +92,75 @@ class WorkerManager:
     def _cancelled(self, jid: str) -> bool:
         row = self.store.get_job(jid)
         return bool(row and row.get("cancel_requested"))
+
+    # ---------------- F-47：重启恢复对照 CUPS ----------------
+    def recover_with_cups(self) -> dict:
+        """重启后复核 submitted/printing/cancel_requested 任务：
+        - CUPS 报已完成 → confirmed_completed（不再误标 unknown）
+        - CUPS 报仍活动中 → 保持状态并恢复轮询跟踪（不重新打印）
+        - 无后端任务号 / 查询失败 / 查不到 → unknown（待人工确认）
+        """
+        report = {"confirmed_completed": 0, "resumed_tracking": 0, "unknown": 0}
+        self._tracking: list[tuple[str, str]] = []
+        for c in self.store.recovery_candidates():
+            jid = c["job_id"]
+            bid = c.get("backend_job_id") or ""
+            pname = c.get("printer") or config.PRINTER_NAME
+            state = ""
+            if bid and not config.DRY_RUN:
+                try:
+                    state = printer.check_backend_state(pname, bid)
+                except Exception as e:
+                    log(f"恢复复核 {jid} 查询 CUPS 失败: {e}")
+                    state = ""
+            if state == "completed":
+                self.store.set_status(jid, "completed", stage="recover", source="cups",
+                                      error_message="重启恢复：CUPS 确认任务已完成", force=True)
+                report["confirmed_completed"] += 1
+            elif state in ("submitted", "printing"):
+                self.store.add_event(jid, "recover", f"重启恢复：CUPS 报告任务仍在 {state}，继续跟踪")
+                self._tracking.append((jid, bid))
+                report["resumed_tracking"] += 1
+            else:
+                self.store.set_status(jid, "unknown", stage="recover", source="startup",
+                                      error_code="recovery_unknown",
+                                      error_message="服务重启导致打印结果无法确认，不自动重打；"
+                                                    "可通过 POST /api/jobs/{id}/confirm 人工修订",
+                                      force=True)
+                report["unknown"] += 1
+        if self._tracking:
+            t = threading.Thread(target=self._tracking_loop, name="recovery-tracking", daemon=True)
+            t.start()
+            self._threads.append(t)
+        if any(report.values()):
+            log(f"重启恢复复核: {report}")
+        return report
+
+    def _tracking_loop(self):
+        """恢复跟踪：轮询 CUPS 直到任务终结或超出预算，不重新提交打印。"""
+        deadline = time.monotonic() + config.PRINT_TIMEOUT_SECONDS
+        while not self._stop.is_set() and time.monotonic() < deadline and self._tracking:
+            for jid, bid in list(self._tracking):
+                job = self.store.get_job(jid)
+                if not job or job["status"] in TERMINAL_STATES:
+                    self._tracking.remove((jid, bid))
+                    continue
+                try:
+                    state = printer.check_backend_state(job.get("printer") or config.PRINTER_NAME, bid)
+                except Exception:
+                    continue
+                if state == "completed":
+                    self.store.set_status(jid, "completed", stage="printing", source="cups", force=True)
+                    self._tracking.remove((jid, bid))
+                elif state == "printing":
+                    self.store.set_status(jid, "printing", stage="printing", source="cups")
+                elif state == "unknown":
+                    self.store.set_status(jid, "unknown", stage="verify", source="cups",
+                                          error_code="backend_state_unknown",
+                                          error_message="后端任务已不在活动队列，无法确认实际出纸结果",
+                                          force=True)
+                    self._tracking.remove((jid, bid))
+            self._stop.wait(2)
 
     def _execute_print(self, job: dict):
         jid = job["job_id"]
@@ -206,7 +276,10 @@ class WorkerManager:
                 result = self.store.cleanup(config.JOB_RETENTION_DAYS)
                 keep_days = settings.get("files", "keep_days", 365)
                 archived = archive.cleanup(int(keep_days))
-                expired_previews = preview.purge_expired()
+                # F-48：预览清理排除未终结任务引用的 preview_id
+                expired_previews = preview.purge_expired(referenced=self.store.active_preview_ids())
+                # F-55：每日一次数据库备份（用 24h 内是否已有备份判断）
+                backup.auto_backup_if_due()
                 log(f"清理完成: {result} 备份清理: {archived} 过期预览: {expired_previews}")
             except Exception as e:
                 log(f"清理异常: {e}")

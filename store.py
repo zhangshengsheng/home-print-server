@@ -16,6 +16,8 @@ ALL_STATES = {
     "failed", "cancelled", "cancel_requested", "unknown",
 }
 
+log_store = lambda msg: print(f"[STORE] {msg}", flush=True)
+
 
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -96,6 +98,43 @@ class JobStore:
                 CREATE INDEX IF NOT EXISTS idx_callbacks_job ON callbacks(job_id);
                 """
             )
+            self._migrate()
+
+    def _migrate(self):
+        """V1.4 迁移：batch_id 列、batch_items 表、幂等唯一索引。全部幂等可重跑。"""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(jobs)").fetchall()}
+        if "batch_id" not in cols:
+            self._conn.execute("ALTER TABLE jobs ADD COLUMN batch_id TEXT")
+            log_store("已迁移：jobs 增加 batch_id 列")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_jobs_batch ON jobs(batch_id)"
+        )
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS batch_items (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_id  TEXT NOT NULL,
+                seq       INTEGER NOT NULL,
+                job_id    TEXT,
+                filename  TEXT NOT NULL,
+                sha256    TEXT,
+                size      INTEGER,
+                pages     INTEGER,
+                status    TEXT NOT NULL,
+                error     TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_batch_items ON batch_items(batch_id, seq);
+            """
+        )
+        try:
+            self._conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idem_unique "
+                "ON jobs(idempotency_key) "
+                "WHERE idempotency_key IS NOT NULL AND idempotency_key <> ''"
+            )
+        except sqlite3.IntegrityError:
+            # 历史数据存在重复幂等键时（此前无并发校验，理论不出现），跳过索引保证服务可启动
+            log_store("警告：历史数据存在重复 Idempotency-Key，唯一索引未创建，回退查询校验")
 
     # ---------------- 写入 ----------------
     def create_job(self, job: dict) -> None:
@@ -125,11 +164,60 @@ class JobStore:
                 (job["job_id"], values["created_at"], "queued", "queued", "任务已登记"),
             )
 
-    def find_idempotency(self, key: str, request_hash: str) -> Optional[dict]:
+    def find_idempotency(self, key: str, request_hash: str = "",
+                         ttl_hours: int = 0) -> Optional[dict]:
+        """按 Idempotency-Key 查重。
+
+        - request_hash 非空时校验内容一致，不一致视为冲突（调用方负责报 409）；
+        - ttl_hours > 0 时，超过有效期的旧键先解除绑定（置 NULL），允许重新创建任务；
+        - request_hash 为空时仅按 key 匹配（兼容旧调用）。
+        """
         with self._lock:
+            if ttl_hours > 0:
+                cutoff = (datetime.now().astimezone()
+                          - timedelta(hours=ttl_hours)).isoformat(timespec="seconds")
+                self._conn.execute(
+                    "UPDATE jobs SET idempotency_key=NULL WHERE idempotency_key=? AND created_at<?",
+                    (key, cutoff),
+                )
+                self._conn.commit()
             row = self._conn.execute(
                 "SELECT * FROM jobs WHERE idempotency_key=? ORDER BY created_at DESC LIMIT 1",
                 (key,),
+            ).fetchone()
+            if not row:
+                return None
+            job = dict(row)
+            if request_hash and job.get("request_hash") != request_hash:
+                return {"__conflict__": True, "job": job}
+            return job
+
+    def insert_job_idempotent(self, job: dict) -> tuple[bool, Optional[dict]]:
+        """带唯一索引的幂等插入；并发同键时返回 (False, 已存在任务)。"""
+        try:
+            self.create_job(job)
+            return True, None
+        except sqlite3.IntegrityError:
+            existing = self.find_idempotency(job.get("idempotency_key", ""))
+            return False, existing
+
+    def find_duplicate(self, file_sha256: str, copies: int, printer: str,
+                       window_minutes: int) -> Optional[dict]:
+        """无幂等键时的短窗去重：同文件+份数+打印机的未失败任务视为重复提交。
+
+        网络重试/手抖会命中；用户换参数或换文件不会命中；明确要重打时传 force_new。
+        """
+        if window_minutes <= 0 or not file_sha256:
+            return None
+        cutoff = (datetime.now().astimezone()
+                  - timedelta(minutes=window_minutes)).isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM jobs WHERE file_sha256=? AND COALESCE(copies,1)=? "
+                "AND COALESCE(printer,'')=? AND created_at>=? "
+                "AND status NOT IN ('failed','cancelled') "
+                "ORDER BY created_at DESC LIMIT 1",
+                (file_sha256, int(copies or 1), printer or "", cutoff),
             ).fetchone()
             return dict(row) if row else None
 
@@ -232,8 +320,10 @@ class JobStore:
             return "cancel_requested"
 
     def recover_on_startup(self) -> dict:
-        """F-31 重启恢复规则；submitted/printing 一律转 unknown，不自动重打。"""
-        report = {"queued": 0, "preparing_failed": 0, "unknown": 0, "cancelled": 0, "terminal": 0}
+        """F-31/F-47 启动恢复：queued/preparing/非法状态就地处理；
+        submitted/printing/cancel_requested 交给 worker.recover_with_cups() 对照 CUPS 后端复核。"""
+        report = {"queued": 0, "preparing_failed": 0, "unknown": 0, "cancelled": 0,
+                  "terminal": 0, "deferred_to_cups": 0}
         with self._lock, self._conn:
             rows = self._conn.execute("SELECT job_id, status FROM jobs").fetchall()
             for row in rows:
@@ -246,10 +336,7 @@ class JobStore:
                                     error_message="服务重启时准备阶段未完成，无法确认数据完整性", force=True)
                     report["preparing_failed"] += 1
                 elif status in ("submitted", "printing", "cancel_requested"):
-                    self.set_status(jid, "unknown", stage="recover", source="startup",
-                                    error_code="recovery_unknown",
-                                    error_message="服务重启导致打印结果无法确认，不自动重打", force=True)
-                    report["unknown"] += 1
+                    report["deferred_to_cups"] += 1
                 elif status in TERMINAL_STATES:
                     report["terminal"] += 1
                 else:
@@ -257,6 +344,76 @@ class JobStore:
                                     error_code="recovery_invalid_state",
                                     error_message="未知状态，恢复时标记失败", force=True)
         return report
+
+    def recovery_candidates(self) -> list[dict]:
+        """重启时需要对照 CUPS 复核的任务（submitted/printing/cancel_requested）。"""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT job_id, status, backend_job_id, printer FROM jobs "
+                "WHERE status IN ('submitted','printing','cancel_requested')"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def confirm_unknown(self, job_id: str, decision: str, note: str = "") -> bool:
+        """F-47 人工修订：仅 unknown 状态可被管理员确认为 completed / failed。"""
+        if decision not in ("completed", "failed"):
+            raise ValueError("decision 只能是 completed / failed")
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT status FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if not row or row["status"] != "unknown":
+                return False
+        self.set_status(job_id, decision, stage="confirm", source="admin",
+                        error_message=("人工确认: " + note)[:500] if note else "人工确认",
+                        force=True)
+        return True
+
+    def active_preview_ids(self) -> set:
+        """F-48：未终结任务引用的 preview_id 集合（预览清理时排除）。"""
+        ids = set()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT params_json, file_sha256 FROM jobs WHERE status NOT IN "
+                "('completed','failed','cancelled')"
+            ).fetchall()
+        for r in rows:
+            try:
+                pid = (json.loads(r["params_json"] or "{}") or {}).get("preview_id")
+                if pid:
+                    ids.add(str(pid))
+            except (ValueError, TypeError):
+                continue
+        return ids
+
+    # ---------------- 批量明细（F-51）----------------
+    def add_batch_items(self, batch_id: str, items: list[dict]) -> None:
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "INSERT INTO batch_items (batch_id, seq, job_id, filename, sha256, size, pages, status, error)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                [(batch_id, it.get("seq", i), it.get("job_id"), it.get("filename", ""),
+                  it.get("sha256"), it.get("size"), it.get("pages"),
+                  it.get("status", "merged"), it.get("error", ""))
+                 for i, it in enumerate(items)],
+            )
+
+    def get_batch_items(self, batch_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT seq, filename, sha256, size, pages, status, error "
+                "FROM batch_items WHERE batch_id=? ORDER BY seq ASC",
+                (batch_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def batch_counts(self, batch_id: str) -> dict:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT status, COUNT(*) AS n FROM batch_items WHERE batch_id=? GROUP BY status",
+                (batch_id,),
+            ).fetchall()
+        counts = {r["status"]: r["n"] for r in rows}
+        counts["total"] = sum(counts.values())
+        return counts
 
     # ---------------- 查询 ----------------
     def get_job(self, job_id: str) -> Optional[dict]:

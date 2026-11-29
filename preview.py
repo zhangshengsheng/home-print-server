@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,10 @@ except Exception:  # pragma: no cover - 取决于运行环境
     fitz = None
 
 _LOCK = threading.RLock()
+# V1.4 F-50：渲染并发信号量。此前创建/删除目录与渲染共用一把全局锁，
+# 一个慢渲染会阻塞所有预览接口；现在只有目录结构操作持 _LOCK，渲染只受并发数约束。
+_RENDER_SEM = threading.BoundedSemaphore(max(1, config.PREVIEW_MAX_CONCURRENT))
+_slow_renders = 0
 ID_RE = re.compile(r"^pv_[0-9a-f]{16}$")
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp"}
 PDF_EXT = {".pdf"}
@@ -123,6 +128,17 @@ def _page_sizes_poppler(path: Path) -> tuple[int, list[tuple[float, float]]]:
     return count, sizes
 
 
+def _safe_pixmap(page, dpi: int):
+    """按 DPI 渲染页面；像素总量超过 PREVIEW_MAX_PAGE_PIXELS 时自动调低 DPI。"""
+    rect = page.rect
+    zoom = dpi / 72.0
+    pixels = rect.width * zoom * rect.height * zoom
+    max_px = max(1, config.PREVIEW_MAX_PAGE_PIXELS)
+    if pixels > max_px:
+        zoom *= (max_px / pixels) ** 0.5
+    return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+
+
 def _analyze(pid: str, filename: str, src: Path, kind: str, size: int) -> dict:
     sha = hashlib.sha256(src.read_bytes()).hexdigest()
     created = _now()
@@ -159,6 +175,15 @@ def _analyze(pid: str, filename: str, src: Path, kind: str, size: int) -> dict:
             meta["page_size"] = {"width_mm": sizes[0][0], "height_mm": sizes[0][1]}
             meta["mixed_sizes"] = len({s for s in sizes}) > 1
         meta["orientation"] = "landscape" if meta["page_size"]["width_mm"] > meta["page_size"]["height_mm"] else "portrait"
+        if fitz:  # F-52：给前端统一旋转信息
+            try:
+                d = fitz.open(str(src))
+                try:
+                    meta["rotation"] = int(d.load_page(0).rotation or 0)
+                finally:
+                    d.close()
+            except Exception:
+                meta["rotation"] = 0
 
     elif kind == "image":
         meta["page_count"] = 1
@@ -187,19 +212,57 @@ def _analyze(pid: str, filename: str, src: Path, kind: str, size: int) -> dict:
 
 # ---------------------------------------------------------------- 对外接口
 
-def create(filename: str, data: bytes) -> dict:
+def _dir_size_mb(root: Path) -> float:
+    total = 0
+    if root.exists():
+        for d in root.iterdir():
+            if d.is_dir():
+                total += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+    return total / 1024 / 1024
+
+
+def _count_client(client: str) -> int:
+    if not client:
+        return 0
+    n = 0
+    for d in config.PREVIEWS_DIR.iterdir():
+        mf = d / "meta.json"
+        if not d.is_dir() or not mf.exists():
+            continue
+        try:
+            if json.loads(mf.read_text(encoding="utf-8")).get("client") == client:
+                n += 1
+        except (OSError, ValueError):
+            continue
+    return n
+
+
+def create(filename: str, data: bytes, client: str = "") -> dict:
     if not data:
         raise PreviewError("invalid_parameter", "文件内容为空", 400)
-    if len(data) > config.MAX_BODY_MB * 1024 * 1024:
+    if len(data) > config.PREVIEW_MAX_FILE_MB * 1024 * 1024:
         raise PreviewError("payload_too_large",
-                           f"文件超过 {config.MAX_BODY_MB} MB 上限", 413)
-    kind = kind_of(filename, data)
-    if kind == "unsupported":
-        raise PreviewError("unsupported_format",
-                           "仅支持 PDF 与图片预览；Word / Excel / PPT 请先转成 PDF", 415)
-
-    pid = "pv_" + uuid.uuid4().hex[:16]
+                           f"文件超过 {config.PREVIEW_MAX_FILE_MB:.0f} MB 上限", 413)
+    # F-50：磁盘预检 + 目录总占用 + 单来源数量限制
+    free_mb = shutil.disk_usage(config.BASE_DIR).free / 1024 / 1024
+    if free_mb < 50:
+        raise PreviewError("storage_unavailable",
+                           f"存储空间不足（剩余 {free_mb:.0f} MB），已拒绝创建预览", 503)
     with _LOCK:
+        if _dir_size_mb(config.PREVIEWS_DIR) > config.PREVIEW_MAX_TOTAL_MB:
+            raise PreviewError("storage_unavailable",
+                               f"预览目录占用超过 {config.PREVIEW_MAX_TOTAL_MB:.0f} MB 软上限，"
+                               "请等待过期清理后再试", 503)
+        if config.PREVIEW_MAX_PER_CLIENT > 0 and _count_client(client) >= config.PREVIEW_MAX_PER_CLIENT:
+            raise PreviewError("too_many_previews",
+                               f"同一来源最多同时保留 {config.PREVIEW_MAX_PER_CLIENT} 个预览，"
+                               "旧的过期后即可新建", 429)
+        kind = kind_of(filename, data)
+        if kind == "unsupported":
+            raise PreviewError("unsupported_format",
+                               "仅支持 PDF 与图片预览；Word / Excel / PPT 请先转成 PDF", 415)
+
+        pid = "pv_" + uuid.uuid4().hex[:16]
         d = config.PREVIEWS_DIR / pid
         d.mkdir(parents=True, exist_ok=True)
         ext = Path(filename or "").suffix.lower() or (".pdf" if kind == "pdf" else ".img")
@@ -210,6 +273,8 @@ def create(filename: str, data: bytes) -> dict:
         except Exception:
             shutil.rmtree(d, ignore_errors=True)
             raise
+        if client:
+            meta["client"] = client[:64]
         (d / "meta.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return meta
@@ -248,21 +313,42 @@ def render_page(pid: str, page_no: int, dpi: int = 0) -> bytes:
                            f"页码超出范围（共 {meta['page_count']} 页）", 400)
     d = _root(pid)
     cache = d / f"page_{page_no:03d}.png"
-    if cache.exists() and cache.stat().st_size > 0:
-        return cache.read_bytes()
+    try:
+        if cache.exists() and cache.stat().st_size > 0:
+            return cache.read_bytes()
+    except OSError:
+        raise PreviewError("preview_not_found", "预览已被清理，请重新上传", 404)
     if not fitz:
         raise PreviewError("preview_unsupported", "当前环境缺少 PyMuPDF，无法渲染页面", 501)
+    started = time.monotonic()
+    try:
+        with _RENDER_SEM:
+            doc = fitz.open(meta["source_path"])
+            try:
+                page = doc.load_page(page_no - 1)
+                pix = _safe_pixmap(page, dpi or config.PREVIEW_RENDER_DPI)
+                data = pix.tobytes("png")
+            finally:
+                doc.close()
+    except PreviewError:
+        raise
+    except FileNotFoundError:
+        raise PreviewError("preview_not_found", "预览已被清理，请重新上传", 404)
+    except Exception as exc:
+        # F-50：异常文件只让当前页失败，不影响服务与其他预览
+        raise PreviewError("preview_failed", f"页面渲染失败：{exc}"[:200], 422)
+    elapsed = time.monotonic() - started
+    if elapsed > config.PREVIEW_RENDER_TIMEOUT_SECONDS:
+        global _slow_renders
+        with _LOCK:
+            _slow_renders += 1
+        print(f"[PREVIEW] 慢渲染告警: {pid} 第{page_no}页耗时 {elapsed:.1f}s", flush=True)
     with _LOCK:
-        doc = fitz.open(meta["source_path"])
         try:
-            page = doc.load_page(page_no - 1)
-            zoom = (dpi or config.PREVIEW_RENDER_DPI) / 72.0
-            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-            data = pix.tobytes("png")
-        finally:
-            doc.close()
-        cache.write_bytes(data)
-        return data
+            cache.write_bytes(data)
+        except OSError:
+            pass  # 目录可能刚被清理，本次仍返回结果
+    return data
 
 
 def render_thumb(pid: str, page_no: int, width: int = 170) -> bytes:
@@ -271,29 +357,46 @@ def render_thumb(pid: str, page_no: int, width: int = 170) -> bytes:
         raise PreviewError("invalid_parameter", "页码超出范围", 400)
     d = _root(pid)
     cache = d / f"thumb_{page_no:03d}.jpg"
-    if cache.exists() and cache.stat().st_size > 0:
-        return cache.read_bytes()
+    try:
+        if cache.exists() and cache.stat().st_size > 0:
+            return cache.read_bytes()
+    except OSError:
+        raise PreviewError("preview_not_found", "预览已被清理，请重新上传", 404)
     if not fitz:
         raise PreviewError("preview_unsupported", "当前环境缺少 PyMuPDF，无法生成缩略图", 501)
-    with _LOCK:
-        doc = fitz.open(meta["source_path"])
-        try:
-            page = doc.load_page(page_no - 1)
-            zoom = max(0.05, width / max(1.0, page.rect.width))
-            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+    try:
+        with _RENDER_SEM:
+            doc = fitz.open(meta["source_path"])
             try:
-                data = pix.tobytes("jpg", jpg_quality=75)
-            except Exception:
-                # 个别 PyMuPDF 构建不带 jpeg 编码，退化为 png
-                data = pix.tobytes("png")
-        finally:
-            doc.close()
-        cache.write_bytes(data)
-        return data
+                page = doc.load_page(page_no - 1)
+                zoom = max(0.05, width / max(1.0, page.rect.width))
+                pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+                try:
+                    data = pix.tobytes("jpg", jpg_quality=75)
+                except Exception:
+                    # 个别 PyMuPDF 构建不带 jpeg 编码，退化为 png
+                    data = pix.tobytes("png")
+            finally:
+                doc.close()
+    except PreviewError:
+        raise
+    except FileNotFoundError:
+        raise PreviewError("preview_not_found", "预览已被清理，请重新上传", 404)
+    except Exception as exc:
+        raise PreviewError("preview_failed", f"缩略图生成失败：{exc}"[:200], 422)
+    with _LOCK:
+        try:
+            cache.write_bytes(data)
+        except OSError:
+            pass
+    return data
 
 
 def document_pdf(pid: str) -> tuple[bytes, str]:
-    """返回给打印/下载用的 PDF。图片会按 A4 排版成 PDF，PDF 原样返回。"""
+    """返回给打印/下载用的 PDF。图片会按 A4 排版成 PDF，PDF 原样返回。
+
+    V1.4 F-49：图片任务提交打印时固定使用这份 PDF（所见即所印）。
+    """
     meta = get(pid)
     src = Path(meta["source_path"])
     if meta["format"] == "pdf":
@@ -302,25 +405,36 @@ def document_pdf(pid: str) -> tuple[bytes, str]:
         raise PreviewError("preview_unsupported", "当前环境缺少 PyMuPDF，无法把图片转成 PDF", 501)
     out = _root(pid) / "document.pdf"
     if not out.exists():
-        with _LOCK:
-            doc = fitz.open()
-            page = doc.new_page(width=595, height=842)  # A4 @72dpi
-            img = fitz.open(str(src))
-            try:
-                rect = img.load_page(0).rect
-                iw, ih = float(rect.width), float(rect.height)
-            finally:
-                img.close()
-            margin = 18.0
-            avail_w, avail_h = 595 - margin * 2, 842 - margin * 2
-            scale = min(avail_w / max(iw, 1), avail_h / max(ih, 1))
-            w, h = iw * scale, ih * scale
-            x0 = (595 - w) / 2
-            y0 = (842 - h) / 2
-            page.insert_image(fitz.Rect(x0, y0, x0 + w, y0 + h), filename=str(src))
-            doc.save(str(out))
-            doc.close()
-    return out.read_bytes(), f"preview-{pid}.pdf"
+        try:
+            with _RENDER_SEM:
+                doc = fitz.open()
+                page = doc.new_page(width=595, height=842)  # A4 @72dpi
+                img = fitz.open(str(src))
+                try:
+                    rect = img.load_page(0).rect
+                    iw, ih = float(rect.width), float(rect.height)
+                finally:
+                    img.close()
+                margin = 18.0
+                avail_w, avail_h = 595 - margin * 2, 842 - margin * 2
+                scale = min(avail_w / max(iw, 1), avail_h / max(ih, 1))
+                w, h = iw * scale, ih * scale
+                x0 = (595 - w) / 2
+                y0 = (842 - h) / 2
+                page.insert_image(fitz.Rect(x0, y0, x0 + w, y0 + h), filename=str(src))
+                with _LOCK:
+                    doc.save(str(out))
+                doc.close()
+        except FileNotFoundError:
+            raise PreviewError("preview_not_found", "预览已被清理，请重新上传", 404)
+        except PreviewError:
+            raise
+        except Exception as exc:
+            raise PreviewError("preview_failed", f"图片转 PDF 失败：{exc}"[:200], 422)
+    try:
+        return out.read_bytes(), f"preview-{pid}.pdf"
+    except OSError:
+        raise PreviewError("preview_not_found", "预览已被清理，请重新上传", 404)
 
 
 def delete(pid: str) -> bool:
@@ -332,45 +446,56 @@ def delete(pid: str) -> bool:
     return True
 
 
-def purge_expired() -> int:
-    """清理过期预览；调用方应排除正在打印的 preview_id。"""
+def purge_expired(referenced: set | None = None) -> int:
+    """清理过期预览；referenced 为未终结任务引用的 preview_id 集合，跳过不删（F-48）。"""
+    referenced = referenced or set()
     removed = 0
     root = config.PREVIEWS_DIR
     if not root.exists():
         return 0
     now = _now()
-    for d in root.iterdir():
-        if not d.is_dir():
-            continue
-        meta_file = d / "meta.json"
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            exp = datetime.strptime(meta.get("expires_at", ""),
-                                    "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        except Exception:
-            # 没有 meta 的目录视为脏数据，超过 1 天就清
+    with _LOCK:  # 与 create/删除互斥，避免渲染/读取目录时被并发 rmtree
+        for d in root.iterdir():
+            if not d.is_dir():
+                continue
+            pid = d.name
+            if pid in referenced:
+                continue
+            meta_file = d / "meta.json"
             try:
-                if now.timestamp() - d.stat().st_mtime > 86400:
-                    shutil.rmtree(d, ignore_errors=True)
-                    removed += 1
-            except OSError:
-                pass
-            continue
-        if exp < now:
-            shutil.rmtree(d, ignore_errors=True)
-            removed += 1
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                exp = datetime.strptime(meta.get("expires_at", ""),
+                                        "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            except Exception:
+                # 没有 meta 的目录视为脏数据，超过 1 天就清
+                try:
+                    if now.timestamp() - d.stat().st_mtime > 86400:
+                        shutil.rmtree(d, ignore_errors=True)
+                        removed += 1
+                except OSError:
+                    pass
+                continue
+            if exp < now:
+                shutil.rmtree(d, ignore_errors=True)
+                removed += 1
     return removed
 
 
 def stats() -> dict:
-    root = config.PREVIEWS_DIR
-    total = 0
-    size = 0
-    if root.exists():
-        for d in root.iterdir():
-            if d.is_dir():
-                total += 1
-                size += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
-    return {"count": total, "size_mb": round(size / 1024 / 1024, 2),
+    with _LOCK:
+        s = {
+            "count": 0, "size_mb": 0.0,
             "ttl_hours": config.PREVIEW_TTL_HOURS,
-            "engine": "pymupdf" if fitz else "poppler"}
+            "engine": "pymupdf" if fitz else "poppler",
+            "slow_renders": _slow_renders,
+            "max_total_mb": config.PREVIEW_MAX_TOTAL_MB,
+            "max_per_client": config.PREVIEW_MAX_PER_CLIENT,
+        }
+        root = config.PREVIEWS_DIR
+        if root.exists():
+            for d in root.iterdir():
+                if d.is_dir():
+                    s["count"] += 1
+                    s["size_mb"] += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+        s["size_mb"] = round(s["size_mb"] / 1024 / 1024, 2)
+        return s

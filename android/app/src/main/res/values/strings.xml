@@ -43,6 +43,7 @@
     <string name="loading">加载中…</string>
     <string name="not_configured">请先在设置中填写服务地址与密钥</string>
     <string name="update_title">版本更新</string>
+    <string name="update_subtitle">从服务端下载并安装最新版</string>
     <string name="install_now">安装更新</string>
     <string name="back">返回</string>
     <string name="close">关闭</string>

@@ -64,6 +64,18 @@
         android:paddingBottom="6dp"
         android:scrollbars="none" />
 
+    <!-- ListView 空数据提示：由 list.setEmptyView 控制显隐 -->
+    <TextView
+        android:id="@+id/tv_empty"
+        style="@style/HPS.Caption"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:drawablePadding="8dp"
+        android:gravity="center"
+        android:padding="24dp"
+        android:text="暂无打印任务" />
+
     <LinearLayout
         style="@style/HPS.Card"
         android:layout_width="match_parent"

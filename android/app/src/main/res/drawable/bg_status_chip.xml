@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 任务状态徽章底色：圆角胶囊，颜色在代码里按状态动态设置 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/ok_soft" />
+    <corners android:radius="20dp" />
+</shape>
