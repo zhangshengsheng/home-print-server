@@ -1,4 +1,4 @@
-# 家庭远程打印服务
+# home-print-server · 家庭远程打印服务
 
 把家里的 HP Smart Tank 750 变成可从外网调用的 HTTP 打印服务，部署在飞牛 NAS（ARM / x86 均可）的 Docker 容器中。代码推送到 GitHub 后，由 GitHub Actions 自动构建 **amd64 + arm64 双架构镜像**并推送到 GHCR，NAS 直接拉取即可，无需在本机安装 Docker。
 
@@ -57,7 +57,7 @@
 在 Git Bash 中执行（把 `<你的用户名>` 换成实际用户名）：
 
 ```bash
-cd "D:/workspace"
+cd "D:/workspace/home-print-server"
 git remote add origin https://github.com/<你的用户名>/home-print-server.git
 git branch -M main
 git push -u origin main
@@ -88,7 +88,7 @@ ghcr.io/<你的用户名>/home-print-server:latest
 
 ### 1. 把本目录传到 NAS
 
-通过 SMB / SCP / 飞牛文件管理器，把整个 `D:/workspace` 目录传到 NAS，例如 `/volume1/docker/home-print-server/`。
+通过 SMB / SCP / 飞牛文件管理器，把整个 `D:/workspace/home-print-server` 目录传到 NAS，例如 `/volume1/docker/home-print-server/`。
 
 ### 2. 修改 `docker-compose.yml`
 
