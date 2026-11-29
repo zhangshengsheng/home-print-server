@@ -1,9 +1,9 @@
 {
   "version_code": 2,
   "version_name": "1.1",
-  "changelog": "- 新增版本检测：启动后发现新版本会提示更新\n- 一键下载服务端内置的最新 APK 并安装",
+  "changelog": "- 新增版本检测：启动后发现新版本会提示更新\n- 一键下载服务端内置的最新 APK 并安装\n- 使用固定调试签名，保证后续版本可覆盖安装",
   "apk_file": "home-print.apk",
   "published_at": "2026-11-29",
-  "sha256": "c804a10c52fcf435d37700a1e9cabd0fc4dcedf247f47612c37457a213ebd55e",
-  "size": 46225
+  "sha256": "b3b3e811904d63135472ec641d9309e2f29b8926d71d3657a798427a7720a54b",
+  "size": 46229
 }
