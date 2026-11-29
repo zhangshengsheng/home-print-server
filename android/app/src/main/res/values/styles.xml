@@ -14,6 +14,9 @@
         <item name="android:textColorHint">@color/text_faint</item>
     </style>
 
+    <!-- 根样式：AAPT 会把 HPS.Xxx 的父样式推断为 HPS，必须存在 -->
+    <style name="HPS" />
+
     <!-- ============ 文本 ============ -->
     <style name="HPS.Title">
         <item name="android:textSize">23sp</item>
