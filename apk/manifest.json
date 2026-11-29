@@ -4,6 +4,6 @@
   "changelog": "- 新增版本检测：启动后发现新版本会提示更新\n- 一键下载服务端内置的最新 APK 并安装",
   "apk_file": "home-print.apk",
   "published_at": "2026-11-29",
-  "sha256": "1095c22e636ebd589de9c00e0866f4c919772e4c8f99beb375bea531f31605e6",
-  "size": 46229
+  "sha256": "c804a10c52fcf435d37700a1e9cabd0fc4dcedf247f47612c37457a213ebd55e",
+  "size": 46225
 }
