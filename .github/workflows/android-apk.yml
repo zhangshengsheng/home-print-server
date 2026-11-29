@@ -12,6 +12,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # ubuntu-latest 预装 Android SDK 的路径，AGP 会自动使用
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -22,8 +26,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: 设置 Android SDK
-        uses: android-actions/setup-android@v3
+      # 注意：不要用 android-actions/setup-android，它会安装已废弃的 tools 包导致失败
+      - name: 确认 Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" | head
 
       - name: 授予 gradlew 执行权限
         run: chmod +x android/gradlew
