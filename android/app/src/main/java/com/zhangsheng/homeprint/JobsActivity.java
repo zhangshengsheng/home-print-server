@@ -103,7 +103,8 @@ public class JobsActivity extends Activity {
                                 + " " + ev.optJSONObject(i).optString("created_at", "");
                     }
                 }
-                main.post(() -> tvDetail.setText(text));
+                final String result = text;
+                main.post(() -> tvDetail.setText(result));
             } catch (Exception e) {
                 main.post(() -> tvDetail.setText("查询失败：" + e.getMessage()));
             }
