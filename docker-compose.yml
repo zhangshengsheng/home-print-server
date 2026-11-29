@@ -1,0 +1,62 @@
+services:
+  print-server:
+    # 云端构建：从 GitHub Container Registry 拉取（已包含 amd64/arm64 双架构）
+    # 把 OWNER/REPO 换成你的 GitHub 用户名与仓库名（仓库名建议全小写）
+    image: ghcr.io/OWNER/REPO:latest
+    # 如果想在 NAS 上本地构建，注释掉上面的 image，启用下面这行
+    # build: .
+    container_name: home-print-server
+    restart: unless-stopped
+
+    # 飞牛 NAS 宿主机端口 18080 -> 容器 8080
+    # 外网访问时，在路由器/飞牛反向代理里把 18080 映射出去
+    ports:
+      - "18080:8080"
+
+    environment:
+      # 【必改】访问密钥，建议用 openssl rand -hex 24 生成
+      API_KEY: "CHANGE_ME_USE_A_LONG_RANDOM_STRING"
+      # 密钥轮换期间可临时保留旧密钥，为空表示不启用
+      API_KEY_PREVIOUS: ""
+      # V1.1 兼容：是否允许 ?key= 传密钥；公网建议设为 false
+      ALLOW_QUERY_KEY: "true"
+
+      # CUPS 队列名与打印机地址
+      PRINTER_NAME: "homeprinter"
+      PRINTER_URI: "ipp://192.0.2.127:631/ipp/print"
+      PRINTER_HOST: "192.0.2.127"
+      RAW_PORT: "9100"
+
+      LISTEN_PORT: "8080"
+      MAX_BODY_MB: "30"
+      MAX_QUEUE_LENGTH: "100"
+      MAX_CONCURRENT_PRINTS: "1"
+      PRINT_TIMEOUT_SECONDS: "300"
+
+      # 持久化与清理
+      JOB_RETENTION_DAYS: "90"
+      SCAN_RETENTION_DAYS: "30"
+      SCAN_RETENTION_FOREVER: "false"
+      UPLOAD_RETENTION_HOURS: "24"
+      TEMP_RETENTION_HOURS: "12"
+
+      # 安全：限流与回调
+      RATE_LIMIT_PER_MINUTE: "60"
+      CALLBACK_ALLOW_PRIVATE: "false"
+      CALLBACK_ALLOWED_HOSTS: ""
+
+      # 可选：限制来源 IP，多个用逗号分隔；留空表示不限制
+      ALLOWED_IPS: ""
+
+      TZ: "Asia/Shanghai"
+
+    volumes:
+      # V1.2：任务数据库、扫描文件、上传临时文件和日志必须持久化
+      - ./data:/app/data
+
+    # 如果 NAS 上 bridge 网络访问不到打印机，可改用 host 网络：
+    # network_mode: host
+    # 改成 host 后请删掉上面的 ports 映射，并把 LISTEN_PORT 设为 NAS 上要监听的端口
+
+    # 私有仓库需先在 NAS 上登录：docker login ghcr.io -u 用户名 -p TOKEN
+    # 公开仓库可直接拉取，无需登录

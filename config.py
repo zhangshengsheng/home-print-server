@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""配置与常量（V1.2）：所有设备地址、超时、路径均来自环境变量，不在代码中硬编码。"""
+import os
+import secrets
+from pathlib import Path
+
+VERSION = "1.2.0"
+
+
+def env(name: str, default: str) -> str:
+    return os.getenv(name, default)
+
+
+def env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def env_bool(name: str, default: bool) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+
+# ---------------- 鉴权 ----------------
+API_KEY = env("API_KEY", "").strip()
+if not API_KEY:
+    API_KEY = secrets.token_urlsafe(32)
+    print(f"[INIT] 未设置 API_KEY，已自动生成: {API_KEY}", flush=True)
+    print("[INIT] 请把该值写入 docker-compose.yml 的 API_KEY！", flush=True)
+# 密钥轮换：旧密钥短期仍可用
+API_KEY_PREVIOUS = env("API_KEY_PREVIOUS", "").strip()
+# V1.1 兼容：允许 ?key= 查询参数；V1.2 建议关闭
+ALLOW_QUERY_KEY = env_bool("ALLOW_QUERY_KEY", True)
+ALLOWED_IPS = [x.strip() for x in env("ALLOWED_IPS", "").split(",") if x.strip()]
+
+# ---------------- 服务 ----------------
+LISTEN_HOST = env("LISTEN_HOST", "0.0.0.0")
+LISTEN_PORT = env_int("LISTEN_PORT", 8080)
+MAX_BODY_MB = env_float("MAX_BODY_MB", 30)
+
+# ---------------- 设备 ----------------
+PRINTER_NAME = env("PRINTER_NAME", "homeprinter")
+PRINTER_URI = env("PRINTER_URI", "ipp://192.0.2.127:631/ipp/print")
+PRINTER_HOST = env("PRINTER_HOST", "192.0.2.127")
+RAW_PORT = env_int("RAW_PORT", 9100)
+PRINT_BACKEND = env("PRINT_BACKEND", "cups").lower()
+DRY_RUN = env_bool("DRY_RUN", False)
+
+# ---------------- 队列与超时 ----------------
+MAX_QUEUE_LENGTH = env_int("MAX_QUEUE_LENGTH", 100)
+MAX_CONCURRENT_PRINTS = env_int("MAX_CONCURRENT_PRINTS", 1)
+PRINT_TIMEOUT_SECONDS = env_int("PRINT_TIMEOUT_SECONDS", 300)
+SCAN_TIMEOUT_SECONDS = env_int("SCAN_TIMEOUT_SECONDS", 300)
+CAPABILITY_CACHE_SECONDS = env_int("CAPABILITY_CACHE_SECONDS", 300)
+DEVICE_STATUS_CACHE_SECONDS = env_int("DEVICE_STATUS_CACHE_SECONDS", 60)
+RATE_LIMIT_PER_MINUTE = env_int("RATE_LIMIT_PER_MINUTE", 60)
+RATE_LIMIT_BURST = env_int("RATE_LIMIT_BURST", 20)
+
+# ---------------- 文件与限制 ----------------
+BASE_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).resolve().parent / "data")))
+DB_DIR = BASE_DIR / "db"
+SCANS_DIR = BASE_DIR / "scans"
+UPLOADS_DIR = BASE_DIR / "uploads"
+TEMP_DIR = BASE_DIR / "temp"
+LOGS_DIR = BASE_DIR / "logs"
+BACKUPS_DIR = BASE_DIR / "backups"
+for _d in (DB_DIR, SCANS_DIR, UPLOADS_DIR, TEMP_DIR, LOGS_DIR, BACKUPS_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
+
+DB_PATH = DB_DIR / "jobs.sqlite"
+MAX_FILES_PER_BATCH = env_int("MAX_FILES_PER_BATCH", 20)
+MAX_BATCH_TOTAL_MB = env_float("MAX_BATCH_TOTAL_MB", 100)
+MAX_PDF_PAGES = env_int("MAX_PDF_PAGES", 500)
+MAX_SCAN_PAGES = env_int("MAX_SCAN_PAGES", 35)
+
+# ---------------- 保留与清理 ----------------
+JOB_RETENTION_DAYS = env_int("JOB_RETENTION_DAYS", 90)
+SCAN_RETENTION_DAYS = env_int("SCAN_RETENTION_DAYS", 30)
+SCAN_RETENTION_FOREVER = env_bool("SCAN_RETENTION_FOREVER", False)
+UPLOAD_RETENTION_HOURS = env_int("UPLOAD_RETENTION_HOURS", 24)
+TEMP_RETENTION_HOURS = env_int("TEMP_RETENTION_HOURS", 12)
+CLEANUP_INTERVAL_SECONDS = env_int("CLEANUP_INTERVAL_SECONDS", 3600)
+
+# ---------------- 回调安全 ----------------
+CALLBACK_ALLOW_PRIVATE = env_bool("CALLBACK_ALLOW_PRIVATE", False)
+CALLBACK_ALLOWED_HOSTS = [x.strip().lower() for x in env("CALLBACK_ALLOWED_HOSTS", "").split(",") if x.strip()]
+CALLBACK_SECRET = env("CALLBACK_SECRET", "") or API_KEY
+CALLBACK_TIMEOUT_SECONDS = env_int("CALLBACK_TIMEOUT_SECONDS", 10)
+CALLBACK_MAX_RETRIES = env_int("CALLBACK_MAX_RETRIES", 3)
+
+# ---------------- 设备状态 ----------------
+LOW_INK_THRESHOLD = env_int("LOW_INK_THRESHOLD", 20)
+
+# 允许的打印文件后缀（仅作初步筛选，最终以魔数检测为准）
+ALLOWED_SUFFIXES = {
+    ".pdf", ".txt", ".log", ".csv", ".html", ".htm", ".md", ".rtf",
+    ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff",
+    ".ps", ".pcl", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+}

@@ -1,0 +1,239 @@
+# 家庭远程打印服务
+
+把家里的 HP Smart Tank 750 变成可从外网调用的 HTTP 打印服务，部署在飞牛 NAS（ARM / x86 均可）的 Docker 容器中。代码推送到 GitHub 后，由 GitHub Actions 自动构建 **amd64 + arm64 双架构镜像**并推送到 GHCR，NAS 直接拉取即可，无需在本机安装 Docker。
+
+## 功能特性
+
+- **异步任务模型**：提交返回 `202 + job_id`，通过接口查询真实状态，不再误报"已打印完成"
+- **9 态状态机**：queued → preparing → submitted → printing → completed / failed / cancelled / unknown
+- **重启恢复**：容器重启后，状态不明的任务一律转为 `unknown`，绝不自动重打
+- **多种打印方式**：文字、文件（PDF/图片/Office）、原始字节流（ESC/POS、PCL）、批量合并打印
+- **打印参数**：双面、纸张尺寸、彩色/黑白、草稿/标准/高质量、缩放、页码范围（不支持的参数返回 422，不静默忽略）
+- **能力探测**：未实测的能力标记为 `unknown`，扫描功能探测通过后才开放
+- **安全**：API Key 鉴权、幂等键、限流、回调 URL SSRF 防护与 HMAC 签名、文件魔数检测、来源 IP 白名单
+- **持久化**：SQLite 任务库、事件记录、用量统计、上传文件与扫描文件保留策略
+
+详细需求见 [`docs/需求说明_V1.2.md`](docs/需求说明_V1.2.md)。
+
+## 目录结构
+
+```
+.
+├── app.py                    # HTTP 服务入口（全部接口）
+├── config.py                 # 环境变量配置
+├── errors.py                 # 统一错误码
+├── store.py                  # SQLite 持久化、幂等、状态机、重启恢复
+├── printer.py                # CUPS 能力探测、参数映射、打印执行
+├── worker.py                 # FIFO 单并发队列、回调投递
+├── security.py               # 文件名净化、魔数检测、SSRF 防护、限流
+├── client.py                 # 调用端示例脚本
+├── Dockerfile                # amd64/arm64 兼容镜像
+├── entrypoint.sh             # 启动 CUPS 并注册打印机
+├── docker-compose.yml        # NAS 部署配置（需要修改）
+├── .dockerignore
+├── .github/workflows/docker-image.yml   # 自动构建并推送 GHCR
+├── docs/
+│   ├── 需求说明_V1.2.md
+│   └── 需求说明_V1.1.md
+└── README.md
+```
+
+---
+
+## 一、上传到 GitHub
+
+本目录已经完成 `git init` 并生成首次提交，你只需要关联远程仓库并推送。
+
+### 1. 新建 GitHub 仓库
+
+打开 <https://github.com/new>：
+
+- Repository name：`home-print-server`（**全小写**，GHCR 不接受大写仓库名）
+- 建议选 **Public**（私有仓库在 NAS 拉取镜像时需要额外配置令牌）
+- **不要**勾选 "Add a README file"、`.gitignore`、`license`（本目录已有，避免冲突）
+
+### 2. 推送代码
+
+在 Git Bash 中执行（把 `<你的用户名>` 换成实际用户名）：
+
+```bash
+cd "D:/workspace"
+git remote add origin https://github.com/<你的用户名>/home-print-server.git
+git branch -M main
+git push -u origin main
+```
+
+如果之前误建过 remote，先执行 `git remote remove origin` 再添加。
+
+推送时若提示输入密码：GitHub 已不再接受账号密码，需要用 **Personal Access Token**：
+右上角头像 → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token，勾选 `repo` 与 `write:packages`，生成后把 token 当作密码粘贴（只显示一次，先保存好）。
+
+> 如果 **write:packages** 没有勾选，Actions 推送镜像到 GHCR 会失败（403）。也可以不建 token，改用 GitHub 自动生成的 `GITHUB_TOKEN`——本项目的 workflow 已经声明 `packages: write`，通常无需额外配置。
+
+### 3. 等待镜像构建完成
+
+推送后进入仓库 → **Actions** 标签页，可看到「构建并推送打印服务镜像」任务在跑。首次构建 arm64 走 QEMU 模拟，约 10～20 分钟。
+
+完成后在仓库主页右侧 **Packages** 中能看到镜像，地址为：
+
+```
+ghcr.io/<你的用户名>/home-print-server:latest
+```
+
+镜像同时会打上 commit SHA 标签，打 `v*` 标签时还会生成版本标签，方便回滚。
+
+---
+
+## 二、上传后在飞牛 NAS 上部署
+
+### 1. 把本目录传到 NAS
+
+通过 SMB / SCP / 飞牛文件管理器，把整个 `D:/workspace` 目录传到 NAS，例如 `/volume1/docker/home-print-server/`。
+
+### 2. 修改 `docker-compose.yml`
+
+必须改两处：
+
+```yaml
+image: ghcr.io/<你的用户名>/home-print-server:latest   # 改成你的实际地址
+
+API_KEY: "CHANGE_ME_USE_A_LONG_RANDOM_STRING"          # 改成随机密钥
+```
+
+生成随机密钥：
+
+```bash
+openssl rand -hex 24
+```
+
+如果 NAS 所在网络访问不到打印机的 IPP 端口，把 `PRINTER_URI` 改成 socket 方式：
+
+```yaml
+PRINTER_URI: "socket://192.0.2.127:9100"
+```
+
+### 3. 启动服务
+
+```bash
+cd /volume1/docker/home-print-server
+docker compose pull
+docker compose up -d
+```
+
+也可以在飞牛 Docker 应用中用「项目」导入 `docker-compose.yml`。
+
+### 4. 验证
+
+```bash
+curl http://NAS的IP:18080/health
+# 期望：{"status":"ok"}
+```
+
+浏览器打开 `http://NAS的IP:18080/?key=你的密钥`，可以手动上传文件打印。
+
+> 私有仓库需要先在 NAS 上登录：`docker login ghcr.io -u 用户名 -p TOKEN`（token 需 `read:packages` 权限）。公开仓库可直接拉取。
+
+---
+
+## 三、调用接口
+
+### 打印文字
+
+```bash
+curl -X POST http://NAS的IP:18080/api/print \
+  -H 'X-API-Key: 你的密钥' \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"text","content":"你好，远程打印测试\n第二行","encoding":"raw","copies":1}'
+```
+
+返回 `202` 和 `job_id`：
+
+```json
+{"job_id":"a1b2c3...","status":"queued"}
+```
+
+### 查询任务状态
+
+```bash
+curl -H 'X-API-Key: 你的密钥' http://NAS的IP:18080/api/jobs/a1b2c3...
+```
+
+### 打印文件（content 为 base64）
+
+```bash
+curl -X POST http://NAS的IP:18080/api/print \
+  -H 'X-API-Key: 你的密钥' \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"file","content":"<base64>","filename":"合同.pdf","duplex":"long_edge"}'
+```
+
+### 使用示例脚本
+
+```bash
+PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.py text "测试内容"
+PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.py file ./合同.pdf
+PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.py printers
+```
+
+### 其他接口
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /health` | 健康检查（无需鉴权） |
+| `GET /api/printers` | 打印机列表 |
+| `GET /api/printers/{name}/capabilities` | 打印机能力探测结果 |
+| `GET /api/jobs?limit=20` | 任务列表 |
+| `DELETE /api/jobs/{id}` | 取消排队中的任务 |
+| `GET /api/queue` | 队列状态 |
+| `GET /api/usage` | 用量统计 |
+| `GET /api/system/status` | 系统与设备状态 |
+| `POST /api/print/batch` | 批量合并打印 |
+| `POST /api/scan` | 远程扫描（需先探测通过） |
+
+### 幂等提交
+
+防止网络重试造成重复打印，加上 `Idempotency-Key`：
+
+```bash
+curl -X POST http://NAS的IP:18080/api/print \
+  -H 'X-API-Key: 你的密钥' \
+  -H 'Idempotency-Key: order-12345' \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"text","content":"不重复打印","encoding":"raw"}'
+```
+
+---
+
+## 四、外网访问与安全建议
+
+最简要方式：路由器把 WAN 端口 18080 转发到 NAS 的 18080。
+
+**更推荐**用 Cloudflare Tunnel 或飞牛自带的内网穿透，不直接暴露端口。公网开放前务必：
+
+1. 修改 `API_KEY` 为随机长字符串（默认的 `CHANGE_ME_...` 不可用于公网）
+2. 在 `docker-compose.yml` 设置 `ALLOW_QUERY_KEY: "false"`，只允许请求头传密钥
+3. 用 `ALLOWED_IPS` 限制来源 IP（多个用逗号分隔）
+4. 套 HTTPS 反向代理，避免密钥明文传输
+
+---
+
+## 五、常见问题
+
+**Q：Actions 构建失败，提示 `denied: permission denied for package`**
+A：仓库 Settings → Actions → General → Workflow permissions，勾选 "Read and write permissions"。
+
+**Q：NAS 拉不到镜像**
+A：确认仓库是 Public；私有仓库需 `docker login ghcr.io`；确认镜像名大小写与用户名一致。
+
+**Q：打印任务一直 `failed`，日志提示 CUPS 找不到打印机**
+A：检查 `PRINTER_URI` 是否可达；把 `PRINTER_URI` 改为 `socket://192.0.2.127:9100` 后重启容器。
+
+**Q：`capabilities` 显示 `unknown`**
+A：这是设计行为——未实测的能力不会对外宣称支持。在 NAS 上实际打印一次后，能力探测结果会更新。
+
+**Q：想更新代码**
+A：修改后 `git add . && git commit -m "说明" && git push`，等待 Actions 构建完成，NAS 上执行 `docker compose pull && docker compose up -d`。
+
+## 许可
+
+仅供个人家庭使用。

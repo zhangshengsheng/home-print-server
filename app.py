@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""家庭远程打印服务 HTTP API（V1.2）。
+
+V1.2 关键变化：
+- 提交接口只登记任务并返回 202 / job_id，不表示打印完成。
+- 任务状态通过 /api/jobs/{id} 查询，支持 SQLite 持久化与重启恢复。
+- 统一错误码、幂等、能力探测、参数严格校验、回调安全与限流。
+- 兼容 V1.1：响应中额外保留 id 字段；不传新参数时行为与旧版一致。
+"""
+import base64
+import binascii
+import hmac
+import json
+import re
+import secrets
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+import config
+import printer
+import security
+from errors import (
+    ApiError, conflicting_options, idempotency_conflict, internal_error,
+    invalid_job_state, invalid_parameter, job_not_found, payload_too_large,
+    queue_full, unauthorized, unsupported_format,
+)
+from store import JobStore, now_iso
+from worker import WorkerManager
+
+store = JobStore()
+worker = WorkerManager(store)
+limiter = security.RateLimiter(config.RATE_LIMIT_PER_MINUTE, config.RATE_LIMIT_BURST)
+STARTED_AT = time.monotonic()
+_scan_capabilities: dict = {"probed_at": None, "protocols": {}, "note": "尚未探测"}
+_scan_lock = threading.Lock()
+
+log = lambda msg: print(f"[API] {msg}", flush=True)
+
+
+# ----------------------------- 网页界面 -----------------------------
+INDEX_HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>家庭远程打印 V1.2</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2329;margin:0;padding:24px}
+.wrap{max-width:820px;margin:0 auto;background:#fff;border-radius:12px;padding:24px;box-shadow:0 2px 12px #0000000d}
+h1{font-size:20px;margin:0 0 4px}.sub{color:#8a9099;font-size:13px;margin-bottom:20px}
+label{display:block;font-size:13px;margin:12px 0 6px;font-weight:600}
+input,select,textarea{width:100%;padding:9px 11px;border:1px solid #d8dce3;border-radius:7px;font-size:14px;font-family:inherit}
+textarea{min-height:90px;resize:vertical}
+button{margin-top:16px;background:#2563eb;color:#fff;border:0;border-radius:7px;padding:10px 22px;font-size:14px;cursor:pointer}
+button:hover{background:#1d4ed8}
+.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1;min-width:150px}
+#msg{margin-top:14px;font-size:13px;white-space:pre-wrap}.ok{color:#15803d}.err{color:#dc2626}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
+.badge{display:inline-block;padding:2px 7px;border-radius:10px;background:#eef2ff;color:#3730a3}
+</style></head><body><div class="wrap">
+<h1>家庭远程打印 <span class="badge">V1.2</span></h1>
+<div class="sub">任务异步执行 · 提交后请通过任务 ID 查询状态</div>
+<label>API Key</label><input id="key" type="password" placeholder="输入访问密钥">
+<div class="row"><div><label>打印方式</label><select id="type">
+<option value="text">文字</option><option value="file">文件 (PDF/图片/Office)</option>
+<option value="raw">原始数据 (PCL/ESC-POS)</option></select></div>
+<div><label>打印机（留空默认）</label><input id="printer" placeholder="默认"></div></div>
+<div id="textbox"><label>文字内容</label><textarea id="text" placeholder="要打印的文字…"></textarea></div>
+<div id="filebox" style="display:none"><label>选择文件</label><input id="file" type="file"></div>
+<div id="rawbox" style="display:none"><label>原始数据（十六进制或 base64）</label><textarea id="raw" placeholder="1B401B6101…"></textarea>
+<label>数据用途</label><select id="rawfmt"><option value="escpos">ESC/POS</option><option value="pcl">PCL</option><option value="other">其他</option></select></div>
+<div class="row"><div><label>份数</label><input id="copies" type="number" value="1" min="1" max="50"></div>
+<div><label>双面</label><select id="duplex"><option value="">不指定（设备默认）</option><option value="none">单面</option><option value="long_edge">长边双面</option><option value="short_edge">短边双面</option></select></div>
+<div><label>颜色</label><select id="color"><option value="">不指定</option><option value="color">彩色</option><option value="monochrome">黑白</option></select></div>
+<div><label>纸张</label><select id="media"><option value="">不指定</option><option>A4</option><option>A5</option><option>B5</option><option>Letter</option></select></div></div>
+<label>任务名（可选）</label><input id="jobname" placeholder="远程打印任务">
+<button id="submit">提交打印</button><div id="msg"></div>
+<div class="row" style="margin-top:20px"><div><button id="refresh">刷新任务</button></div><div><button id="devbtn">设备状态</button></div><div><button id="capbtn">打印能力</button></div></div>
+<div id="extra" style="font-size:12px;color:#555;margin-top:10px;white-space:pre-wrap"></div>
+<h3 style="font-size:14px;margin-top:24px">最近任务</h3><table id="jobs"><thead><tr><th>任务 ID</th><th>时间</th><th>类型</th><th>状态</th><th>文件</th></tr></thead><tbody></tbody></table>
+</div><script>
+const $=id=>document.getElementById(id);
+$('type').onchange=e=>{const t=e.target.value;$('textbox').style.display=t==='text'?'':'none';$('filebox').style.display=t==='file'?'':'none';$('rawbox').style.display=t==='raw'?'':'none';};
+const b64=s=>btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+function hexToBytes(h){h=h.replace(/[\\s,]/g,'');if(h.length%2)throw Error('十六进制长度必须为偶数');const a=new Uint8Array(h.length/2);for(let i=0;i<a.length;i++)a[i]=parseInt(h.substr(i*2,2),16);return a;}
+async function req(path,opts={}){const k=$('key').value.trim();const r=await fetch(path+'?key='+encodeURIComponent(k),opts);const j=await r.json();if(!r.ok)throw Error((j.error&&j.error.message)||JSON.stringify(j));return j;}
+function bytesToB64(bs){let s='';for(let i=0;i<bs.length;i+=32768)s+=String.fromCharCode(...bs.subarray(i,i+32768));return btoa(s);}
+$('submit').onclick=async()=>{
+ const msg=$('msg');msg.textContent='提交中…';msg.className='';
+ try{
+  const t=$('type').value;let body;
+  if(t==='text'){body={type:'text',content:$('text').value,encoding:'raw'};}
+  else if(t==='file'){const f=$('file').files[0];if(!f)throw Error('请先选择文件');body={type:'file',content:bytesToB64(new Uint8Array(await f.arrayBuffer())),filename:f.name};}
+  else{const v=$('raw').value.trim();let bs;if(/^[0-9a-fA-F\\s,]+$/.test(v))bs=hexToBytes(v);else{const s=atob(v);bs=new Uint8Array(s.length);for(let i=0;i<s.length;i++)bs[i]=s.charCodeAt(i);}body={type:'raw',content:bytesToB64(bs),raw_format:$('rawfmt').value};}
+  body.printer=$('printer').value.trim();body.copies=+$('copies').value;body.job_name=$('jobname').value;
+  if($('duplex').value)body.duplex=$('duplex').value;
+  if($('color').value)body.color_mode=$('color').value;
+  if($('media').value)body.media_size=$('media').value;
+  const r=await req('/api/print',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  msg.className='ok';msg.textContent='任务已登记：'+r.job_id+'（状态 '+r.status+'）';loadJobs();
+ }catch(e){msg.className='err';msg.textContent='失败：'+e.message;}
+};
+async function loadJobs(){try{const d=await req('/api/jobs?limit=20');$('jobs').querySelector('tbody').innerHTML=d.jobs.map(j=>`<tr><td>${j.job_id}</td><td>${j.created_at}</td><td>${j.type}</td><td>${j.status}</td><td>${j.filename||'-'}</td></tr>`).join('');}catch(e){}}
+$('refresh').onclick=loadJobs;
+$('devbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/device/status'),null,2);};
+$('capbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/printers/'+(($('printer').value.trim()||'homeprinter'))+'/capabilities'),null,2);};
+loadJobs();setInterval(loadJobs,15000);
+</script></body></html>"""
+
+
+# ----------------------------- 请求处理 -----------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "HomePrint/1.2"
+
+    def log_message(self, fmt, *args):
+        log("%s - %s" % (self.address_string(), fmt % args))
+
+    def _send(self, code: int, obj: dict):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _html(self, text: str):
+        body = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _download(self, path: Path, filename: str):
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", f'attachment; filename="{security.sanitize_filename(filename)}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _request_id(self) -> str:
+        return self.headers.get("X-Request-ID", secrets.token_hex(6))[:64]
+
+    def _client_key(self) -> str:
+        return self.headers.get("X-API-Key") or self.client_address[0]
+
+    def _authorized(self, query: dict) -> bool:
+        if config.ALLOWED_IPS and self.client_address[0] not in config.ALLOWED_IPS:
+            return False
+        supplied = self.headers.get("X-API-Key", "")
+        if not supplied and config.ALLOW_QUERY_KEY:
+            supplied = (query.get("key") or [""])[0]
+            if supplied:
+                log("警告：使用查询参数传递密钥，建议改用 X-API-Key 请求头")
+        ok = hmac.compare_digest(supplied, config.API_KEY)
+        if not ok and config.API_KEY_PREVIOUS:
+            ok = hmac.compare_digest(supplied, config.API_KEY_PREVIOUS)
+        return ok
+
+    def _body(self) -> dict:
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise invalid_parameter("Content-Length 无效")
+        if n <= 0:
+            raise invalid_parameter("请求体为空")
+        if n > config.MAX_BODY_MB * 1024 * 1024:
+            raise payload_too_large(f"请求体超过 {config.MAX_BODY_MB} MB")
+        try:
+            data = json.loads(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise invalid_parameter("请求体不是合法 JSON")
+        if not isinstance(data, dict):
+            raise invalid_parameter("请求体必须是 JSON 对象")
+        return data
+
+    def _guard(self, query: dict):
+        if not self._authorized(query):
+            raise unauthorized()
+        limiter.check(self._client_key())
+
+    def _handle(self, method: str):
+        parsed = urlparse(self.path)
+        path, query = parsed.path, parse_qs(parsed.query)
+        rid = self._request_id()
+        try:
+            if method == "GET" and path == "/health":
+                return self._send(200, {
+                    "status": "ok",
+                    "components": {"api": "ok", "database": "ok", "scheduler": "ok"},
+                })
+            self._guard(query)
+
+            if method == "GET" and path == "/":
+                return self._html(INDEX_HTML)
+            if method == "GET" and path == "/api/system/status":
+                return self._send(200, self._system_status())
+            if method == "GET" and path == "/api/printers":
+                return self._send(200, {"printers": printer.list_printers()})
+            if method == "GET" and path == "/api/device/status":
+                return self._send(200, printer.get_device_status(refresh="refresh=1" in query))
+            if method == "GET" and path == "/api/usage":
+                try:
+                    days = int(query.get("days", ["30"])[0])
+                except ValueError:
+                    days = 30
+                return self._send(200, store.usage_stats(days))
+            if method == "GET" and path == "/api/jobs":
+                return self._send(200, self._list_jobs(query))
+            if method == "GET" and path == "/api/queue":
+                rows = store.list_jobs(status="queued", limit=200)
+                return self._send(200, {"queue": [
+                    {"job_id": r["job_id"], "created_at": r["created_at"], "type": r["type"],
+                     "printer": r["printer"], "filename": r["filename"]} for r in rows
+                ], "queued_count": store.queued_count()})
+            if method == "POST" and path == "/api/print":
+                return self._send(202, self._submit_print(query))
+            if method == "POST" and path == "/api/print/batch":
+                return self._send(202, self._submit_batch(query))
+            if method == "POST" and path == "/api/scan":
+                return self._send(202, self._submit_scan())
+            if method == "POST" and path == "/api/admin/scan-capabilities":
+                return self._send(200, self._probe_scan())
+            if method == "GET" and path.startswith("/download/"):
+                return self._download_file(unquote(path[len("/download/"):]))
+            if method == "GET" and path.startswith("/api/jobs/"):
+                return self._send(200, self._job_detail(unquote(path[len("/api/jobs/"):])))
+            if method == "DELETE" and path.startswith("/api/jobs/"):
+                return self._send(200, self._cancel_job(unquote(path[len("/api/jobs/"):])))
+            if method == "GET" and path.startswith("/api/scan/"):
+                return self._send(200, self._job_detail(unquote(path[len("/api/scan/"):]), expect_scan=True))
+            m = re.fullmatch(r"/api/printers/([^/]+)/capabilities", path)
+            if method == "GET" and m:
+                return self._send(200, printer.get_capabilities(unquote(m.group(1)),
+                                                                refresh="refresh=1" in query))
+            raise ApiError(404, "not_found", "接口不存在")
+        except ApiError as e:
+            self._send(e.http_status, e.to_dict(rid))
+        except Exception as e:
+            log(f"未处理异常: {type(e).__name__}: {e}")
+            self._send(500, internal_error().to_dict(rid))
+
+    def do_GET(self):
+        self._handle("GET")
+
+    def do_POST(self):
+        self._handle("POST")
+
+    def do_DELETE(self):
+        self._handle("DELETE")
+
+    # ---- 任务提交 ----
+    def _validate_common(self, payload: dict) -> dict:
+        type_ = str(payload.get("type", "")).lower()
+        if type_ not in ("text", "file", "raw"):
+            raise invalid_parameter("type 只能是 text / file / raw")
+        copies = payload.get("copies", 1)
+        try:
+            copies = int(copies)
+        except (ValueError, TypeError):
+            raise invalid_parameter("copies 必须是整数")
+        if not 1 <= copies <= 50:
+            raise invalid_parameter("copies 必须在 1–50 之间")
+
+        raw_socket = bool(payload.get("raw_socket", False))
+        if raw_socket and type_ != "raw":
+            raise invalid_parameter("raw_socket=true 只能与 type=raw 一起使用")
+        if payload.get("fit_to_page") and payload.get("scale") is not None:
+            raise conflicting_options("fit_to_page 与 scale 不能同时使用")
+
+        media = payload.get("media_size")
+        if media == "custom":
+            w, h = payload.get("custom_width_mm"), payload.get("custom_height_mm")
+            try:
+                w, h = float(w), float(h)
+            except (ValueError, TypeError):
+                raise invalid_parameter("media_size=custom 时必须提供自定义宽高")
+            if not 88.9 <= w <= 215.9 or not 127 <= h <= 355.6:
+                raise invalid_parameter("自定义纸张尺寸超出设备支持范围")
+
+        params = {}
+        for key in ("duplex", "media_size", "media_type", "color_mode", "print_quality",
+                    "orientation", "borderless", "fit_to_page", "scale", "page_ranges",
+                    "allow_fallback", "job_name", "raw_format", "custom_width_mm",
+                    "custom_height_mm", "document_title"):
+            if key in payload:
+                params[key] = payload[key]
+        if type_ in ("text", "file"):
+            printer.build_lp_options(params, allow_fallback=bool(payload.get("allow_fallback", False)))
+        return {"type": type_, "copies": copies, "params": params, "raw_socket": raw_socket}
+
+    def _write_upload(self, data: bytes, filename: str, type_: str) -> Path:
+        security.check_storage()
+        name = security.sanitize_filename(filename, "job.bin")
+        path = config.UPLOADS_DIR / f"{secrets.token_hex(12)}_{name}"
+        path.write_bytes(data)
+        if type_ in ("file", "raw"):
+            kind, mime, confidence = security.detect_file_kind(path)
+            if kind == "unknown" and type_ == "file":
+                path.unlink(missing_ok=True)
+                raise unsupported_format("无法识别文件类型", {"filename": name})
+            if type_ == "raw" and kind in ("pdf", "office", "image"):
+                path.unlink(missing_ok=True)
+                raise invalid_parameter("type=raw 不允许发送 PDF/Office/图片，请使用 type=file")
+        return path
+
+    def _submit_print(self, query: dict) -> dict:
+        payload = self._body()
+        info = self._validate_common(payload)
+        idempotency_key = self.headers.get("Idempotency-Key", "").strip()[:200]
+        req_hash = security.request_hash(payload)
+
+        if idempotency_key:
+            existing = store.find_idempotency(idempotency_key, req_hash)
+            if existing:
+                if existing["request_hash"] != req_hash:
+                    raise idempotency_conflict("相同 Idempotency-Key 对应不同请求内容")
+                return self._job_response(existing, reused=True)
+
+        if store.queued_count() >= config.MAX_QUEUE_LENGTH:
+            raise queue_full()
+
+        type_ = info["type"]
+        if type_ == "text":
+            encoding = str(payload.get("encoding", "base64")).lower()
+            if encoding == "base64":
+                try:
+                    data = base64.b64decode(str(payload.get("content", "")), validate=True)
+                except (binascii.Error, ValueError):
+                    raise invalid_parameter("content 不是合法 base64")
+            else:
+                data = str(payload.get("content", "")).encode("utf-8")
+            filename = "job.txt"
+        else:
+            try:
+                data = base64.b64decode(str(payload.get("content", "")), validate=True)
+            except (binascii.Error, ValueError):
+                raise invalid_parameter("content 不是合法 base64")
+            filename = security.sanitize_filename(str(payload.get("filename", "")), "job.bin")
+
+        if not data:
+            raise invalid_parameter("打印内容为空")
+        if len(data) > config.MAX_BODY_MB * 1024 * 1024:
+            raise payload_too_large()
+
+        if type_ == "raw" and str(info["params"].get("raw_format", "")).lower() not in ("pcl", "escpos", "other"):
+            raise invalid_parameter("type=raw 时必须显式声明 raw_format（pcl / escpos / other）")
+        if payload.get("page_ranges") and type_ != "file":
+            raise invalid_parameter("page_ranges 仅适用于可解析页数的文件")
+        if payload.get("callback_url"):
+            security.validate_callback_url(str(payload["callback_url"]))
+
+        path = self._write_upload(data, filename, type_)
+        info["params"]["page_count"] = self._page_count(path) if type_ == "file" else 1
+
+        job_id = secrets.token_hex(8)
+        store.create_job({
+            "job_id": job_id,
+            "idempotency_key": idempotency_key,
+            "request_hash": req_hash,
+            "type": "print",
+            "status": "queued",
+            "status_source": "api",
+            "stage": "queued",
+            "printer": str(payload.get("printer") or config.PRINTER_NAME),
+            "filename": path.name,
+            "file_path": str(path),
+            "file_sha256": security.sha256_file(path),
+            "file_size": len(data),
+            "file_type": info["type"],
+            "copies": info["copies"],
+            "params_json": info["params"],
+            "client_reference": str(payload.get("client_reference", ""))[:200],
+            "callback_url": str(payload.get("callback_url", "")),
+            "callback_status": "pending" if payload.get("callback_url") else None,
+        })
+        log(f"任务 {job_id} 已登记 type={info['type']}")
+        return self._job_response(store.get_job(job_id))
+
+    def _submit_batch(self, query: dict) -> dict:
+        payload = self._body()
+        files = payload.get("files")
+        if not isinstance(files, list) or not files:
+            raise invalid_parameter("files 必须是非空数组")
+        if len(files) > config.MAX_FILES_PER_BATCH:
+            raise payload_too_large(f"批量文件数超过 {config.MAX_FILES_PER_BATCH}")
+        if store.queued_count() >= config.MAX_QUEUE_LENGTH:
+            raise queue_full()
+        fail_fast = bool(payload.get("fail_fast", True))
+        written: list[Path] = []
+        total = 0
+        for item in files:
+            try:
+                data = base64.b64decode(str(item.get("content", "")), validate=True)
+            except (binascii.Error, ValueError):
+                if fail_fast:
+                    raise invalid_parameter("批量文件 content 不是合法 base64")
+                continue
+            total += len(data)
+            if total > config.MAX_BATCH_TOTAL_MB * 1024 * 1024:
+                raise payload_too_large("批量文件总大小超限")
+            written.append(self._write_upload(data, str(item.get("filename", "file.pdf")), "file"))
+        if not written:
+            raise unsupported_format("没有可用文件")
+        for p in written:
+            kind, _, _ = security.detect_file_kind(p)
+            if p.suffix.lower() != ".pdf" or kind != "pdf":
+                raise unsupported_format(f"批量合并仅支持 PDF，无法处理 {p.name}")
+        merged = config.UPLOADS_DIR / f"batch_{secrets.token_hex(12)}.pdf"
+        if not config.DRY_RUN:
+            r = subprocess.run(["pdfunite"] + [str(p) for p in written] + [str(merged)],
+                               capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                raise unsupported_format("PDF 合并失败", {"detail": r.stderr[:300]})
+        else:
+            merged.write_bytes(written[0].read_bytes())
+        params = {k: payload[k] for k in payload if k in (
+            "duplex", "media_size", "color_mode", "print_quality", "copies", "allow_fallback")}
+        self._validate_common({"type": "file", **params})
+        params["page_count"] = self._page_count(merged)
+        job_id = secrets.token_hex(8)
+        store.create_job({
+            "job_id": job_id, "type": "batch", "status": "queued", "status_source": "api",
+            "printer": str(payload.get("printer") or config.PRINTER_NAME),
+            "filename": merged.name, "file_path": str(merged), "file_size": merged.stat().st_size,
+            "copies": int(payload.get("copies", 1)), "params_json": params,
+            "client_reference": str(payload.get("client_reference", ""))[:200],
+        })
+        for p in written:
+            p.unlink(missing_ok=True)
+        return self._job_response(store.get_job(job_id))
+
+    def _page_count(self, path: Path) -> int:
+        if config.DRY_RUN:
+            return 1
+        try:
+            r = subprocess.run(["pdfinfo", str(path)], capture_output=True, text=True, timeout=20)
+            m = re.search(r"Pages:\s+(\d+)", r.stdout)
+            if m:
+                n = int(m.group(1))
+                if n > config.MAX_PDF_PAGES:
+                    raise payload_too_large("PDF 页数超限")
+                return n
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
+        return 1
+
+    def _submit_scan(self) -> dict:
+        raise ApiError(503, "scan_not_verified", "扫描后端尚未完成实机验证，未开放扫描接口；请先调用 /api/admin/scan-capabilities")
+
+    def _probe_scan(self) -> dict:
+        import socket
+        results = {}
+        probes = {
+            "escl_http": (config.PRINTER_HOST, 80, "/eSCL/ScannerCapabilities"),
+            "escl_https": (config.PRINTER_HOST, 443, "/eSCL/ScannerCapabilities"),
+            "ews_http": (config.PRINTER_HOST, 80, "/"),
+            "wsd_http": (config.PRINTER_HOST, 5357, "/wsdapi"),
+        }
+        for name, (host, port, path) in probes.items():
+            entry = {"available": False, "scan_tested": False, "detail": ""}
+            try:
+                with socket.create_connection((host, port), timeout=3):
+                    entry["available"] = True
+                    entry["detail"] = f"tcp {port} 可达（协议内容未验证）"
+            except OSError as e:
+                entry["detail"] = str(e)[:120]
+            results[name] = entry
+        with _scan_lock:
+            _scan_capabilities.update({
+                "probed_at": now_iso(),
+                "protocols": results,
+                "note": "端口可达不等于扫描能力可用；scan_tested=false 时不会开放扫描接口。",
+            })
+        return _scan_capabilities
+
+    def _job_response(self, job: dict, reused: bool = False) -> dict:
+        return {
+            "job_id": job["job_id"],
+            "id": job["job_id"],
+            "status": job["status"],
+            "accepted": True,
+            "reused": reused,
+            "created_at": job["created_at"],
+            "printer": job.get("printer"),
+            "filename": job.get("filename"),
+            "status_url": f"/api/jobs/{job['job_id']}",
+        }
+
+    def _job_detail(self, jid: str, expect_scan: bool = False) -> dict:
+        job = store.get_job(jid)
+        if not job or (expect_scan and job.get("type") != "scan"):
+            raise job_not_found(jid)
+        try:
+            params = json.loads(job.get("params_json") or "{}")
+        except (ValueError, TypeError):
+            params = {}
+        result = {
+            "job_id": job["job_id"], "type": job["type"], "status": job["status"],
+            "status_source": job.get("status_source"), "printer": job.get("printer"),
+            "filename": job.get("filename"), "copies": job.get("copies"),
+            "created_at": job.get("created_at"), "started_at": job.get("started_at"),
+            "updated_at": job.get("updated_at"), "finished_at": job.get("finished_at"),
+            "backend_job_id": job.get("backend_job_id"), "error_code": job.get("error_code"),
+            "error_message": job.get("error_message"),
+            "client_reference": job.get("client_reference"),
+            "callback_status": job.get("callback_status"),
+            "params": params, "events": store.get_events(jid),
+        }
+        if job["type"] == "scan" and job["status"] == "completed":
+            result["download_url"] = f"/download/{jid}"
+        return result
+
+    def _list_jobs(self, query: dict) -> dict:
+        def first(name, default=""):
+            return query.get(name, [default])[0]
+        try:
+            limit = int(first("limit", "50"))
+        except ValueError:
+            limit = 50
+        jobs = store.list_jobs(
+            limit=limit, status=first("status"), type_=first("type"),
+            since=first("since"), until=first("until"),
+            client_reference=first("client_reference"), cursor=first("cursor"),
+        )
+        return {
+            "jobs": [{
+                "job_id": j["job_id"], "type": j["type"], "status": j["status"],
+                "created_at": j["created_at"], "updated_at": j["updated_at"],
+                "printer": j.get("printer"), "filename": j.get("filename"),
+                "copies": j.get("copies"), "error_code": j.get("error_code"),
+            } for j in jobs],
+            "next_cursor": jobs[-1]["created_at"] if len(jobs) >= limit else None,
+        }
+
+    def _cancel_job(self, jid: str) -> dict:
+        result = store.request_cancel(jid)
+        if result == "job_not_found":
+            raise job_not_found(jid)
+        if result == "cannot_cancel":
+            raise invalid_job_state("任务已处于终态，不能取消")
+        return {"job_id": jid, "cancel_result": result, "status_url": f"/api/jobs/{jid}"}
+
+    def _download_file(self, file_id: str):
+        job = store.get_job(file_id)
+        if not job or job["type"] != "scan" or job["status"] != "completed":
+            raise job_not_found(file_id)
+        path = Path(job.get("file_path") or "")
+        if not path.exists() or not str(path.resolve()).startswith(str(config.SCANS_DIR.resolve())):
+            raise job_not_found(file_id)
+        return self._download(path, job.get("filename") or "scan.pdf")
+
+    def _system_status(self) -> dict:
+        import shutil
+        free = shutil.disk_usage(config.BASE_DIR).free / (1024 * 1024)
+        return {
+            "status": "ok",
+            "uptime_seconds": int(time.monotonic() - STARTED_AT),
+            "components": {
+                "api": "ok", "database": "ok",
+                "scheduler": "ok" if worker._threads else "error",
+                "storage": "ok" if free > 50 else "low",
+            },
+            "queue": store.count_status(),
+            "storage_free_mb": round(free, 1),
+            "scan_probe_at": _scan_capabilities.get("probed_at"),
+        }
+
+
+def main():
+    recovery = store.recover_on_startup()
+    problems = worker.preflight()
+    log(f"服务启动，任务恢复: {recovery}")
+    for p in problems:
+        log(f"预检警告: {p}")
+    worker.start()
+    server = ThreadingHTTPServer((config.LISTEN_HOST, config.LISTEN_PORT), Handler)
+    server.daemon_threads = True
+    log(f"HTTP 服务监听 {config.LISTEN_HOST}:{config.LISTEN_PORT} 版本 {config.VERSION}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        worker.stop()
+        log("服务已停止")
+
+
+if __name__ == "__main__":
+    main()

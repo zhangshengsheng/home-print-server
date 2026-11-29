@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""SQLite 任务持久化（V1.2 F-26/F-30/F-31）：状态机、幂等、事件、重启恢复与清理。"""
+import json
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from config import DB_PATH
+
+TERMINAL_STATES = {"completed", "failed", "cancelled", "unknown"}
+ALL_STATES = {
+    "queued", "preparing", "submitted", "printing", "completed",
+    "failed", "cancelled", "cancel_requested", "unknown",
+}
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def parse_iso(value: str):
+    try:
+        return datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+
+
+class JobStore:
+    def __init__(self, path: Path = DB_PATH):
+        self.path = str(path)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._init_schema()
+
+    def _init_schema(self):
+        with self._lock, self._conn:
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS jobs (
+                    job_id            TEXT PRIMARY KEY,
+                    idempotency_key   TEXT,
+                    request_hash      TEXT,
+                    type              TEXT NOT NULL,
+                    status            TEXT NOT NULL,
+                    status_source     TEXT,
+                    stage             TEXT,
+                    created_at        TEXT NOT NULL,
+                    updated_at        TEXT NOT NULL,
+                    started_at        TEXT,
+                    finished_at       TEXT,
+                    printer           TEXT,
+                    filename          TEXT,
+                    file_path         TEXT,
+                    file_sha256       TEXT,
+                    file_size         INTEGER,
+                    file_type         TEXT,
+                    copies            INTEGER,
+                    params_json       TEXT,
+                    client_reference  TEXT,
+                    backend_job_id    TEXT,
+                    error_code        TEXT,
+                    error_message     TEXT,
+                    callback_url      TEXT,
+                    callback_status   TEXT,
+                    cancel_requested  INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_jobs_idem ON jobs(idempotency_key);
+                CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
+                CREATE INDEX IF NOT EXISTS idx_jobs_ref ON jobs(client_reference);
+
+                CREATE TABLE IF NOT EXISTS events (
+                    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id  TEXT NOT NULL,
+                    at      TEXT NOT NULL,
+                    stage   TEXT,
+                    status  TEXT,
+                    message TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_events_job ON events(job_id);
+
+                CREATE TABLE IF NOT EXISTS callbacks (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id        TEXT NOT NULL,
+                    attempt       INTEGER NOT NULL,
+                    at            TEXT NOT NULL,
+                    status        TEXT,
+                    response_code TEXT,
+                    error         TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_callbacks_job ON callbacks(job_id);
+                """
+            )
+
+    # ---------------- 写入 ----------------
+    def create_job(self, job: dict) -> None:
+        cols = [
+            "job_id", "idempotency_key", "request_hash", "type", "status",
+            "status_source", "stage", "created_at", "updated_at", "printer",
+            "filename", "file_path", "file_sha256", "file_size", "file_type",
+            "copies", "params_json", "client_reference", "callback_url", "callback_status",
+        ]
+        values = {c: job.get(c) for c in cols}
+        if values.get("status") is None:
+            values["status"] = "queued"
+        if values.get("stage") is None:
+            values["stage"] = "queued"
+        if values.get("created_at") is None:
+            values["created_at"] = now_iso()
+        if values.get("updated_at") is None:
+            values["updated_at"] = values["created_at"]
+        if isinstance(values.get("params_json"), dict):
+            values["params_json"] = json.dumps(values["params_json"], ensure_ascii=False)
+        with self._lock, self._conn:
+            keys = list(values.keys())
+            sql = f"INSERT INTO jobs ({','.join(keys)}) VALUES ({','.join('?' for _ in keys)})"
+            self._conn.execute(sql, [values[k] for k in keys])
+            self._conn.execute(
+                "INSERT INTO events (job_id, at, stage, status, message) VALUES (?,?,?,?,?)",
+                (job["job_id"], values["created_at"], "queued", "queued", "任务已登记"),
+            )
+
+    def find_idempotency(self, key: str, request_hash: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM jobs WHERE idempotency_key=? ORDER BY created_at DESC LIMIT 1",
+                (key,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_job(self, job_id: str, **fields) -> None:
+        if not fields:
+            return
+        fields["updated_at"] = now_iso()
+        with self._lock, self._conn:
+            sets = ",".join(f"{k}=?" for k in fields)
+            self._conn.execute(
+                f"UPDATE jobs SET {sets} WHERE job_id=?",
+                list(fields.values()) + [job_id],
+            )
+
+    def set_status(self, job_id: str, status: str, *, source: str = "", stage: str = "",
+                   error_code: str = "", error_message: str = "", backend_job_id: str = "",
+                   force: bool = False) -> bool:
+        """设置状态；终态默认不可被普通轮询覆盖。返回是否实际更新。"""
+        if status not in ALL_STATES:
+            raise ValueError(f"未知状态: {status}")
+        ts = now_iso()
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT status FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if not row:
+                return False
+            current = row["status"]
+            if current in TERMINAL_STATES and not force:
+                return False
+            fields = {"status": status, "updated_at": ts}
+            if source:
+                fields["status_source"] = source
+            if stage:
+                fields["stage"] = stage
+            if error_code:
+                fields["error_code"] = error_code
+            if error_message:
+                fields["error_message"] = error_message
+            if backend_job_id:
+                fields["backend_job_id"] = backend_job_id
+            if status in TERMINAL_STATES:
+                fields["finished_at"] = ts
+            sets = ",".join(f"{k}=?" for k in fields)
+            self._conn.execute(f"UPDATE jobs SET {sets} WHERE job_id=?", list(fields.values()) + [job_id])
+            self._conn.execute(
+                "INSERT INTO events (job_id, at, stage, status, message) VALUES (?,?,?,?,?)",
+                (job_id, ts, stage or status, status, error_message or status),
+            )
+            return True
+
+    def add_event(self, job_id: str, stage: str, message: str):
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO events (job_id, at, stage, status, message) VALUES (?,?,?,?,?)",
+                (job_id, now_iso(), stage, "", message),
+            )
+
+    def claim_next(self) -> Optional[dict]:
+        """原子领取下一个 queued 任务（FIFO），转为 preparing。"""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute(
+                    "SELECT * FROM jobs WHERE status='queued' AND cancel_requested=0 "
+                    "ORDER BY created_at ASC, rowid ASC LIMIT 1"
+                ).fetchone()
+                if not row:
+                    self._conn.commit()
+                    return None
+                ts = now_iso()
+                self._conn.execute(
+                    "UPDATE jobs SET status='preparing', stage='preparing', started_at=?, updated_at=? WHERE job_id=?",
+                    (ts, ts, row["job_id"]),
+                )
+                self._conn.execute(
+                    "INSERT INTO events (job_id, at, stage, status, message) VALUES (?,?,?,?,?)",
+                    (row["job_id"], ts, "preparing", "preparing", "任务开始执行"),
+                )
+                self._conn.commit()
+                job = dict(row)
+                job["status"] = "preparing"
+                return job
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def request_cancel(self, job_id: str) -> str:
+        """返回 cancelled / cancel_requested / cannot_cancel。"""
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT status FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if not row:
+                return "job_not_found"
+            status = row["status"]
+            if status in TERMINAL_STATES:
+                return "cannot_cancel"
+            if status == "queued":
+                self.set_status(job_id, "cancelled", stage="cancelled", source="api")
+                return "cancelled"
+            self.update_job(job_id, cancel_requested=1)
+            self.set_status(job_id, "cancel_requested", stage="cancel", source="api")
+            return "cancel_requested"
+
+    def recover_on_startup(self) -> dict:
+        """F-31 重启恢复规则；submitted/printing 一律转 unknown，不自动重打。"""
+        report = {"queued": 0, "preparing_failed": 0, "unknown": 0, "cancelled": 0, "terminal": 0}
+        with self._lock, self._conn:
+            rows = self._conn.execute("SELECT job_id, status FROM jobs").fetchall()
+            for row in rows:
+                jid, status = row["job_id"], row["status"]
+                if status == "queued":
+                    report["queued"] += 1
+                elif status == "preparing":
+                    self.set_status(jid, "failed", stage="recover", source="startup",
+                                    error_code="recovery_incomplete",
+                                    error_message="服务重启时准备阶段未完成，无法确认数据完整性", force=True)
+                    report["preparing_failed"] += 1
+                elif status in ("submitted", "printing", "cancel_requested"):
+                    self.set_status(jid, "unknown", stage="recover", source="startup",
+                                    error_code="recovery_unknown",
+                                    error_message="服务重启导致打印结果无法确认，不自动重打", force=True)
+                    report["unknown"] += 1
+                elif status in TERMINAL_STATES:
+                    report["terminal"] += 1
+                else:
+                    self.set_status(jid, "failed", stage="recover", source="startup",
+                                    error_code="recovery_invalid_state",
+                                    error_message="未知状态，恢复时标记失败", force=True)
+        return report
+
+    # ---------------- 查询 ----------------
+    def get_job(self, job_id: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            return dict(row) if row else None
+
+    def get_events(self, job_id: str, limit: int = 100) -> list:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT at, stage, status, message FROM events WHERE job_id=? ORDER BY id DESC LIMIT ?",
+                (job_id, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_jobs(self, *, limit: int = 50, status: str = "", type_: str = "",
+                  since: str = "", until: str = "", client_reference: str = "",
+                  cursor: str = "") -> list:
+        where, args = [], []
+        if status:
+            where.append("status=?")
+            args.append(status)
+        if type_:
+            where.append("type=?")
+            args.append(type_)
+        if since:
+            where.append("created_at>=?")
+            args.append(since)
+        if until:
+            where.append("created_at<=?")
+            args.append(until)
+        if client_reference:
+            where.append("client_reference=?")
+            args.append(client_reference)
+        if cursor:
+            where.append("created_at<?")
+            args.append(cursor)
+        sql = "SELECT * FROM jobs"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        args.append(max(1, min(500, limit)))
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(sql, args).fetchall()]
+
+    def count_status(self) -> dict:
+        with self._lock:
+            rows = self._conn.execute("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status").fetchall()
+            return {r["status"]: r["n"] for r in rows}
+
+    def queued_count(self) -> int:
+        with self._lock:
+            return self._conn.execute("SELECT COUNT(*) AS n FROM jobs WHERE status='queued'").fetchone()["n"]
+
+    def add_callback_record(self, job_id: str, attempt: int, status_value: str,
+                            response_code: str = "", error: str = ""):
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO callbacks (job_id, attempt, at, status, response_code, error) VALUES (?,?,?,?,?,?)",
+                (job_id, attempt, now_iso(), status_value, response_code, error[:500]),
+            )
+
+    def usage_stats(self, days: int = 30) -> dict:
+        since = (datetime.now().astimezone() - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT type, status, copies, params_json, created_at FROM jobs WHERE created_at>=?",
+                (since,),
+            ).fetchall()
+        result = {
+            "period_days": days,
+            "basis": "estimated",
+            "note": "页数为文档页数×份数的估算值，非设备计数器实测值",
+            "tasks": 0, "submitted_pages": 0, "color_tasks": 0, "mono_tasks": 0,
+        }
+        for r in rows:
+            if r["status"] in ("completed", "submitted", "printing", "unknown"):
+                result["tasks"] += 1
+                try:
+                    params = json.loads(r["params_json"] or "{}")
+                except (ValueError, TypeError):
+                    params = {}
+                pages = int(params.get("page_count") or 1)
+                result["submitted_pages"] += pages * int(r["copies"] or 1)
+                if params.get("color_mode") == "monochrome":
+                    result["mono_tasks"] += 1
+                else:
+                    result["color_tasks"] += 1
+        return result
+
+    def referenced_files(self) -> set:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT file_path FROM jobs WHERE file_path IS NOT NULL AND file_path<>''"
+            ).fetchall()
+            return {r["file_path"] for r in rows}
+
+    def cleanup(self, job_retention_days: int) -> dict:
+        cutoff = (datetime.now().astimezone() - timedelta(days=job_retention_days)).isoformat(timespec="seconds")
+        with self._lock, self._conn:
+            n_jobs = self._conn.execute("DELETE FROM jobs WHERE created_at<?", (cutoff,)).rowcount
+            n_events = self._conn.execute(
+                "DELETE FROM events WHERE job_id NOT IN (SELECT job_id FROM jobs)"
+            ).rowcount
+            n_cbs = self._conn.execute(
+                "DELETE FROM callbacks WHERE job_id NOT IN (SELECT job_id FROM jobs)"
+            ).rowcount
+        return {"deleted_jobs": n_jobs, "deleted_events": n_events, "deleted_callbacks": n_cbs}
+
+    def close(self):
+        with self._lock:
+            self._conn.close()

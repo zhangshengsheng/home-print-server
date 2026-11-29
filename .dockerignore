@@ -1,0 +1,8 @@
+.git
+.github
+data
+*.md
+client.py
+docker-compose.yml
+__pycache__
+*.pyc
