@@ -15,7 +15,7 @@ import java.io.FileNotFoundException;
  */
 public class ApkFileProvider extends ContentProvider {
     public static final String AUTHORITY = "com.zhangsheng.homeprint.fileprovider";
-    private static final String APK_NAME = "home-print.apk";
+    public static final String APK_NAME = "home-print.apk";
 
     @Override
     public boolean onCreate() {
