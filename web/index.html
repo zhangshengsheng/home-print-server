@@ -1,0 +1,1444 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家庭打印 · Home Print</title>
+<style>
+  :root{
+    --bg:#f4f6fa;
+    --surface:#ffffff;
+    --surface-2:#f8fafc;
+    --surface-3:#eef3f9;
+    --text:#152033;
+    --muted:#6d7a8c;
+    --line:rgba(21,32,51,.08);
+    --line-strong:rgba(21,32,51,.14);
+    --accent:#2563eb;
+    --accent-strong:#1d4ed8;
+    --accent-soft:#e8efff;
+    --ok:#0f9f6e;
+    --ok-soft:#e6f7f0;
+    --warn:#b45309;
+    --warn-soft:#fff3df;
+    --danger:#dc2626;
+    --danger-soft:#fdecec;
+    --radius:20px;
+    --shadow:0 18px 50px rgba(15,23,42,.07),0 2px 8px rgba(15,23,42,.04);
+    --shadow-sm:0 4px 14px rgba(15,23,42,.05);
+    --font:"Inter","SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;min-height:100vh;color:var(--text);font-family:var(--font);font-size:14px;
+    background:
+      radial-gradient(900px 500px at 8% -8%,rgba(37,99,235,.09),transparent 60%),
+      radial-gradient(700px 420px at 100% 0%,rgba(15,159,110,.07),transparent 55%),
+      var(--bg);
+    -webkit-font-smoothing:antialiased;
+  }
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  .app{max-width:1180px;margin:0 auto;padding:28px 24px 56px}
+  .icon{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .hidden{display:none!important}
+  .muted{color:var(--muted)}
+
+  /* top bar */
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}
+  .brand{display:flex;align-items:center;gap:12px}
+  .brand-mark{
+    width:46px;height:46px;border-radius:15px;display:grid;place-items:center;color:#fff;
+    background:linear-gradient(145deg,#2563eb,#1e40af);box-shadow:0 8px 20px rgba(37,99,235,.28)
+  }
+  .brand-mark .icon{width:24px;height:24px;stroke-width:1.6}
+  .brand h1{font-size:18px;line-height:1.2;margin:0;letter-spacing:-.01em}
+  .brand p{font-size:11.5px;color:var(--muted);margin:4px 0 0;letter-spacing:.08em;text-transform:uppercase}
+  .top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .conn{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;font-size:12.5px;font-weight:650;border:1px solid var(--line);background:rgba(255,255,255,.7)}
+  .conn .dot{width:7px;height:7px;border-radius:50%;background:#94a3b8;box-shadow:0 0 0 3px rgba(148,163,184,.16)}
+  .conn.online{color:#087a54;background:var(--ok-soft);border-color:rgba(15,159,110,.18)}
+  .conn.online .dot{background:var(--ok);box-shadow:0 0 0 3px rgba(15,159,110,.16)}
+  .conn.offline{color:var(--danger);background:var(--danger-soft);border-color:rgba(220,38,38,.16)}
+  .conn.offline .dot{background:var(--danger)}
+  .conn.loading{color:var(--warn);background:var(--warn-soft);border-color:rgba(180,83,9,.16)}
+  .conn.loading .dot{background:var(--warn);animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{opacity:.35}}
+
+  /* shared */
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid transparent;border-radius:12px;padding:10px 16px;font-weight:650;font-size:13.5px;transition:.18s ease;white-space:nowrap}
+  .btn:active{transform:translateY(1px)}
+  .btn-primary{background:var(--accent);color:#fff;box-shadow:0 8px 18px rgba(37,99,235,.22)}
+  .btn-primary:hover{background:var(--accent-strong)}
+  .btn-primary:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
+  .btn-ghost{background:var(--surface);border-color:var(--line-strong);color:var(--text)}
+  .btn-ghost:hover{background:var(--surface-2)}
+  .icon-btn{width:34px;height:34px;display:grid;place-items:center;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--muted);transition:.18s ease}
+  .icon-btn:hover{background:var(--surface-3);color:var(--text)}
+  .icon-btn.spin .icon{animation:spin .9s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .link-btn{border:0;background:transparent;color:var(--accent);font-size:12.5px;font-weight:650;padding:4px 2px;border-radius:6px}
+  .link-btn:hover{text-decoration:underline}
+  .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:650;background:var(--surface-3);color:#475569;border:1px solid transparent}
+  .pill.ok{background:var(--ok-soft);color:#087a54}
+  .pill.warn{background:var(--warn-soft);color:var(--warn)}
+  .pill.danger{background:var(--danger-soft);color:var(--danger)}
+  .pill.info{background:var(--accent-soft);color:var(--accent-strong)}
+
+  /* hero */
+  .hero{display:grid;grid-template-columns:1.35fr .9fr;gap:18px;margin-bottom:18px}
+  .hero-main{padding:22px}
+  .hero-head{display:flex;align-items:flex-start;gap:14px}
+  .printer-visual{width:64px;height:64px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(145deg,#eef4ff,#dbe8ff);color:var(--accent);border:1px solid rgba(37,99,235,.12)}
+  .printer-visual .icon{width:32px;height:32px;stroke-width:1.45}
+  .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:4px}
+  .hero-head h2{font-size:23px;line-height:1.2;margin:0;letter-spacing:-.02em}
+  .state-line{display:flex;align-items:center;gap:8px;margin-top:9px;flex-wrap:wrap}
+  .state-line .muted{font-size:12px}
+  .hero-head .icon-btn{margin-left:auto}
+  .hero-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:20px}
+  .metric{background:var(--surface-2);border:1px solid var(--line);border-radius:14px;padding:12px 13px;min-width:0}
+  .metric span{font-size:11.5px;color:var(--muted);display:block;margin-bottom:5px}
+  .metric strong{font-size:17px;letter-spacing:-.01em;display:block;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .metric small{font-size:10.5px;color:#8b97a8;display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hero-side{padding:20px 20px 18px;display:flex;flex-direction:column}
+  .card-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:750;letter-spacing:-.01em;margin-bottom:8px}
+  .supply-row{display:flex;gap:12px;padding:13px 0;border-top:1px solid var(--line)}
+  .supply-icon{width:38px;height:38px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;color:#64748b;flex:none}
+  .supply-icon .icon{width:19px;height:19px}
+  .supply-row>div:last-child{min-width:0}
+  .supply-row span{display:block;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+  .supply-row strong{display:block;font-size:14px;line-height:1.35}
+  .supply-row small{display:block;font-size:10.5px;color:#8b97a8;margin-top:3px;line-height:1.4}
+  .notice{margin-top:auto;padding:10px 12px;border-radius:12px;background:var(--warn-soft);color:#8a4b05;font-size:11.5px;line-height:1.5;border:1px solid rgba(180,83,9,.12)}
+  .notice.danger{background:var(--danger-soft);color:#9f1d1d;border-color:rgba(220,38,38,.12)}
+
+  /* content */
+  .content-grid{display:grid;grid-template-columns:1.35fr .85fr;gap:18px;align-items:start}
+  .print-card{padding:22px}
+  .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:18px}
+  .card-head h3{font-size:16px;margin:0;letter-spacing:-.01em}
+  .card-head p{font-size:12px;color:var(--muted);margin:5px 0 0;line-height:1.5}
+  .hint{font-size:10.5px;color:#8b97a8;background:var(--surface-2);border:1px solid var(--line);padding:5px 9px;border-radius:999px;white-space:nowrap}
+  .tabs{display:flex;gap:4px;background:#f1f5f9;border-radius:13px;padding:4px;margin-bottom:18px}
+  .tab{flex:1;border:0;background:transparent;padding:9px 8px;border-radius:10px;font-size:13px;font-weight:650;color:var(--muted);transition:.18s ease}
+  .tab:hover{color:var(--text)}
+  .tab.active{background:#fff;color:var(--text);box-shadow:0 2px 8px rgba(15,23,42,.08)}
+  .pane{margin-bottom:4px}
+  label{display:block;font-size:12px;font-weight:650;color:#3c4a5e;margin:0 0 7px}
+  input[type=text],input[type=password],input[type=number],select,textarea{
+    width:100%;border:1px solid var(--line-strong);background:#fff;border-radius:12px;padding:10px 12px;font-size:13.5px;outline:none;transition:.18s ease
+  }
+  input:focus,select:focus,textarea:focus{border-color:rgba(37,99,235,.55);box-shadow:0 0 0 4px rgba(37,99,235,.1)}
+  textarea{min-height:126px;resize:vertical;line-height:1.65}
+  select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#64748b 50%),linear-gradient(135deg,#64748b 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:34px}
+  .dropzone{border:1.5px dashed #c8d4e4;background:var(--surface-2);border-radius:16px;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:24px 18px;transition:.2s ease;cursor:pointer}
+  .dropzone:hover,.dropzone.dragover{border-color:var(--accent);background:#f4f8ff}
+  .dropzone .drop-icon{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:#fff;border:1px solid var(--line);color:var(--accent);margin-bottom:4px;box-shadow:var(--shadow-sm)}
+  .dropzone strong{font-size:13.5px}
+  .dropzone span{font-size:11.5px;color:var(--muted)}
+  .file-info{margin-top:10px;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:12px;max-width:100%}
+  .file-info .icon{width:16px;height:16px;color:var(--accent)}
+  .file-info b{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+  .options{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
+  .options-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .options-head h4{font-size:13px;margin:0;color:#3c4a5e}
+  .form-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .form-grid label{margin:0}
+  .form-grid label.full{grid-column:1/-1}
+  .form-grid input,.form-grid select{margin-top:7px}
+  .submit-row{display:flex;align-items:center;gap:14px;margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
+  .submit-row .btn-primary{margin-left:auto;min-width:132px;height:44px}
+  .msg{font-size:12px;line-height:1.5;flex:1;min-width:0}
+  .msg.ok{color:#087a54}
+  .msg.err{color:var(--danger)}
+  .msg.info{color:var(--accent-strong)}
+
+  /* jobs */
+  .side-stack{display:flex;flex-direction:column;gap:18px;position:sticky;top:18px}
+  .jobs-card{padding:20px}
+  .jobs-card .card-head{margin-bottom:8px}
+  .apk-card{display:flex;align-items:center;gap:12px;padding:16px}
+  .apk-icon{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--ok-soft);color:var(--ok);flex:none}
+  .apk-icon .icon{width:20px;height:20px}
+  .apk-card>div:nth-child(2){min-width:0;flex:1}
+  .apk-card strong{display:block;font-size:12.5px}
+  .apk-card span{display:block;font-size:10.5px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .apk-card .btn{padding:8px 12px;font-size:12px;flex:none}
+  .jobs-list{display:flex;flex-direction:column;max-height:600px;overflow:auto;margin:0 -8px;padding:0 8px}
+  .jobs-list::-webkit-scrollbar{width:8px}
+  .jobs-list::-webkit-scrollbar-thumb{background:#dbe3ee;border-radius:99px}
+  .job-item{display:flex;align-items:flex-start;gap:11px;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:13px 6px;border-radius:12px;transition:.16s ease}
+  .job-item:last-child{border-bottom:0}
+  .job-item:hover{background:var(--surface-2)}
+  .job-icon{width:38px;height:38px;border-radius:11px;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;color:#64748b;flex:none}
+  .job-icon .icon{width:18px;height:18px}
+  .job-body{min-width:0;flex:1;display:block}
+  .job-top{display:flex;align-items:center;gap:8px;justify-content:space-between}
+  .job-top strong{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .status{flex:none;font-size:10.5px;font-weight:700;border-radius:999px;padding:3px 7px;background:var(--surface-3);color:#475569}
+  .status.ok{background:var(--ok-soft);color:#087a54}
+  .status.info{background:var(--accent-soft);color:var(--accent-strong)}
+  .status.progress{background:#eaf2ff;color:#1d4ed8}
+  .status.warn{background:var(--warn-soft);color:var(--warn)}
+  .status.danger{background:var(--danger-soft);color:var(--danger)}
+  .job-meta{display:block;font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .job-time{display:block;font-size:10.5px;color:#96a1b2;margin-top:4px}
+  .jobs-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:10.5px;color:#96a1b2}
+  .empty{text-align:center;color:var(--muted);font-size:12px;padding:34px 10px;border:1px dashed var(--line-strong);border-radius:14px;background:var(--surface-2)}
+  .skeleton{height:58px;border-radius:12px;background:linear-gradient(90deg,#f1f5f9 25%,#e8eef6 37%,#f1f5f9 63%);background-size:400% 100%;animation:shimmer 1.4s ease infinite;margin-bottom:8px}
+  @keyframes shimmer{0%{background-position:100% 0}100%{background-position:0 0}}
+
+  /* modal */
+  .modal-backdrop{position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.36);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:20px;animation:fadeIn .18s ease}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  .modal{width:520px;max-width:100%;max-height:90vh;overflow:auto;background:#fff;border:1px solid rgba(255,255,255,.5);border-radius:22px;box-shadow:0 30px 80px rgba(15,23,42,.24);padding:24px;animation:pop .2s ease}
+  .modal:focus{outline:none}
+  .modal-wide{width:760px}
+  @keyframes pop{from{transform:translateY(8px) scale(.985);opacity:.6}to{transform:none;opacity:1}}
+  .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:18px}
+  .modal-head h3{font-size:18px;margin:0;letter-spacing:-.02em}
+  .modal-head p{font-size:12px;color:var(--muted);margin:6px 0 0;line-height:1.5}
+  .input-with-action{position:relative;display:flex;align-items:center}
+  .input-with-action input{padding-right:64px}
+  .input-with-action .link-btn{position:absolute;right:8px;padding:6px 8px}
+  .check{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:var(--muted);margin:14px 0 0}
+  .check input{width:15px;height:15px;accent-color:var(--accent)}
+  .modal-actions{display:flex;justify-content:space-between;gap:10px;margin-top:20px}
+  .detail{display:flex;flex-direction:column;gap:16px}
+  .detail-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .detail-cell{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;min-width:0}
+  .detail-cell span{display:block;font-size:10.5px;color:var(--muted);margin-bottom:4px}
+  .detail-cell strong{display:block;font-size:12.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .detail-section h4{font-size:12.5px;margin:0 0 8px;color:#3c4a5e}
+  .timeline{display:flex;flex-direction:column;gap:0}
+  .event{display:flex;gap:11px;position:relative;padding-bottom:14px}
+  .event:before{content:"";position:absolute;left:4px;top:13px;bottom:0;width:1px;background:var(--line-strong)}
+  .event:last-child:before{display:none}
+  .event .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);margin-top:4px;flex:none;box-shadow:0 0 0 3px var(--accent-soft)}
+  .event div:last-child{min-width:0}
+  .event strong{display:block;font-size:12px}
+  .event span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+  .code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;overflow:auto;max-height:180px;white-space:pre-wrap;word-break:break-word}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:80;background:#152033;color:#fff;font-size:12.5px;font-weight:550;padding:10px 16px;border-radius:999px;box-shadow:0 12px 30px rgba(15,23,42,.25);animation:toastIn .2s ease}
+  @keyframes toastIn{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+  .toast.err{background:#9f1d1d}
+  .toast.ok{background:#087a54}
+
+  @media (max-width:980px){
+    .hero,.content-grid{grid-template-columns:1fr}
+    .side-stack{position:static}
+    .jobs-list{max-height:460px}
+  }
+  @media (max-width:720px){
+    .app{padding:18px 14px 40px}
+    .topbar{align-items:flex-start;flex-wrap:wrap}
+    .top-actions{width:100%;justify-content:space-between}
+    .brand p{display:none}
+    .hero-main,.print-card,.hero-side,.jobs-card{padding:16px}
+    .hero-grid{grid-template-columns:1fr 1fr}
+    .hero-grid .metric:last-child{grid-column:1/-1}
+    .form-grid{grid-template-columns:1fr 1fr}
+    .detail-grid{grid-template-columns:1fr 1fr}
+    .modal-wide{width:100%}
+    .submit-row{flex-wrap:wrap}
+    .submit-row .btn-primary{width:100%;margin-left:0}
+  }
+  @media (max-width:460px){
+    .hero-grid,.form-grid,.detail-grid{grid-template-columns:1fr}
+    .hero-head h2{font-size:20px}
+    .top-actions .btn span{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+  <symbol id="i-printer" viewBox="0 0 24 24"><path d="M7 8V4h10v4"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7" rx="1.5"/><path d="M17 11h.01"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 1.7 5"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.5" cy="15.5" r="4.5"/><path d="M12 12 21 3"/><path d="M17 7l2 2"/><path d="M19 5l2 2"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 16v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-ink" viewBox="0 0 24 24"><path d="M12 3s6 6.3 6 10a6 6 0 0 1-12 0c0-3.7 6-10 6-10Z"/></symbol>
+  <symbol id="i-paper" viewBox="0 0 24 24"><path d="M7 3h10l2 3v15H5V6z"/><path d="M7 3v5h10"/><path d="M8 12h8"/><path d="M8 16h8"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8 15.5a6 6 0 0 1 8 0"/><path d="M11 18.4a3 3 0 0 1 2 0"/><path d="M12 21h.01"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.6 2.8 18a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M4 12h16"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/><path d="M10 5h4"/></symbol>
+</svg>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark"><svg class="icon"><use href="#i-printer"/></svg></div>
+      <div>
+        <h1>家庭打印</h1>
+        <p>Home Print Server</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div id="conn" class="conn loading"><span class="dot"></span><span id="connText">连接中</span></div>
+      <button id="keyBtn" class="btn btn-ghost" type="button">
+        <svg class="icon"><use href="#i-key"/></svg><span>API 密钥</span>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-label="打印机状态">
+      <div class="card hero-main">
+        <div class="hero-head">
+          <div class="printer-visual"><svg class="icon"><use href="#i-printer"/></svg></div>
+          <div>
+            <div class="eyebrow">当前打印机</div>
+            <h2 id="printerName">homeprinter</h2>
+            <div id="deviceMeta" class="muted" style="font-size:12px;line-height:1.5;margin-top:2px"></div>
+            <div class="state-line">
+              <span id="statePill" class="pill">等待状态</span>
+              <span id="onlineText" class="muted">正在读取设备状态…</span>
+            </div>
+          </div>
+          <button id="refreshStatus" class="icon-btn" type="button" title="刷新状态" aria-label="刷新状态">
+            <svg class="icon"><use href="#i-refresh"/></svg>
+          </button>
+        </div>
+        <div class="hero-grid">
+          <div class="metric">
+            <span>等待队列</span>
+            <strong id="queueCount">—</strong>
+            <small>个任务排队中</small>
+          </div>
+          <div class="metric">
+            <span>最近成功</span>
+            <strong id="lastSuccess">—</strong>
+            <small>设备上报时间</small>
+          </div>
+          <div class="metric">
+            <span>数据来源</span>
+            <strong id="sourceText">—</strong>
+            <small id="confidenceText">—</small>
+          </div>
+        </div>
+      </div>
+
+      <aside class="card hero-side">
+        <div class="card-title">
+          <span>耗材与纸张</span>
+          <button id="refreshDevice" class="link-btn" type="button">刷新</button>
+        </div>
+        <div class="supply-row">
+          <div class="supply-icon"><svg class="icon"><use href="#i-ink"/></svg></div>
+          <div>
+            <span>墨量</span>
+            <strong id="inkText">未上报</strong>
+            <small id="inkHint">设备未返回墨量，不代表缺墨</small>
+          </div>
+        </div>
+        <div class="supply-row">
+          <div class="supply-icon"><svg class="icon"><use href="#i-paper"/></svg></div>
+          <div>
+            <span>纸盒</span>
+            <strong id="paperText">未上报</strong>
+            <small id="paperHint">未获取到纸盒状态</small>
+          </div>
+        </div>
+        <div id="reasonBox" class="notice hidden"></div>
+      </aside>
+    </section>
+
+    <div class="content-grid">
+      <section class="card print-card" aria-label="新建打印">
+        <div class="card-head">
+          <div>
+            <h3>新建打印</h3>
+            <p>选择内容，设置选项，提交到家里的打印机</p>
+          </div>
+          <span class="hint">异步任务</span>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="打印内容类型">
+          <button class="tab active" data-type="text" type="button" role="tab" aria-selected="true">文字</button>
+          <button class="tab" data-type="file" type="button" role="tab" aria-selected="false">文件</button>
+          <button class="tab" data-type="raw" type="button" role="tab" aria-selected="false">原始数据</button>
+        </div>
+
+        <div id="pane-text" class="pane">
+          <label for="text">文字内容</label>
+          <textarea id="text" placeholder="输入要打印的文字，例如：明天的购物清单…"></textarea>
+        </div>
+
+        <div id="pane-file" class="pane hidden">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="选择或拖入文件">
+            <input id="file" type="file" hidden>
+            <div class="drop-icon"><svg class="icon"><use href="#i-upload"/></svg></div>
+            <strong>点击选择，或把文件拖到这里</strong>
+            <span>PDF / 图片 / Office / 文本，最大 30 MB</span>
+            <div id="fileInfo" class="file-info hidden"></div>
+          </div>
+        </div>
+
+        <div id="pane-raw" class="pane hidden">
+          <label for="raw">原始数据（十六进制或 Base64）</label>
+          <textarea id="raw" placeholder="1B 40 1B 61 01 …"></textarea>
+          <label for="rawfmt" style="margin-top:12px">数据格式</label>
+          <select id="rawfmt">
+            <option value="escpos">ESC/POS</option>
+            <option value="pcl">PCL</option>
+            <option value="other">其他</option>
+          </select>
+        </div>
+
+        <div class="options">
+          <div class="options-head">
+            <h4>打印选项</h4>
+            <button id="toggleOptions" class="link-btn" type="button">收起</button>
+          </div>
+          <div id="optionsBody" class="options-body">
+            <div class="form-grid">
+              <label>份数
+                <input id="copies" type="number" min="1" max="50" value="1">
+              </label>
+              <label>双面
+                <select id="duplex">
+                  <option value="">设备默认</option>
+                  <option value="none">单面</option>
+                  <option value="long_edge">长边双面</option>
+                  <option value="short_edge">短边双面</option>
+                </select>
+              </label>
+              <label>颜色
+                <select id="color">
+                  <option value="">设备默认</option>
+                  <option value="color">彩色</option>
+                  <option value="monochrome">黑白</option>
+                </select>
+              </label>
+              <label>纸张
+                <select id="media">
+                  <option value="">设备默认</option>
+                  <option value="A4">A4</option>
+                  <option value="A5">A5</option>
+                  <option value="B5">B5</option>
+                  <option value="Letter">Letter</option>
+                </select>
+              </label>
+              <label class="full">任务名（可选）
+                <input id="jobname" type="text" placeholder="例如：合同打印">
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="submit-row">
+          <div id="msg" class="msg"></div>
+          <button id="submit" class="btn btn-primary" type="button">
+            <svg class="icon"><use href="#i-printer"/></svg><span id="submitLabel">提交打印</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="side-stack">
+        <aside class="card jobs-card" aria-label="最近任务">
+          <div class="card-head">
+            <div>
+              <h3>最近任务</h3>
+              <p>点击任务查看详情与时间线</p>
+            </div>
+            <button id="refreshJobs" class="icon-btn" type="button" title="刷新任务" aria-label="刷新任务">
+              <svg class="icon"><use href="#i-refresh"/></svg>
+            </button>
+          </div>
+          <div id="jobsList" class="jobs-list">
+            <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+          </div>
+          <div id="jobsEmpty" class="empty hidden">还没有任务，提交第一份打印吧。</div>
+          <div class="jobs-foot"><span>最近 20 条任务</span><span>每 15 秒自动刷新</span></div>
+        </aside>
+
+        <div id="apkCard" class="card apk-card hidden" aria-label="Android 客户端">
+          <div class="apk-icon"><svg class="icon"><use href="#i-phone"/></svg></div>
+          <div>
+            <strong>Android 客户端</strong>
+            <span id="apkVer">检测中…</span>
+          </div>
+          <button id="apkBtn" class="btn btn-ghost" type="button">下载</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="keyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="keyTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <h3 id="keyTitle">连接打印机服务</h3>
+        <p>输入 API Key，验证后即可使用。密钥只保存在这台设备的浏览器里。</p>
+      </div>
+      <button class="icon-btn" type="button" data-close="keyModal" aria-label="关闭">
+        <svg class="icon"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <label for="keyInput">API Key</label>
+    <div class="input-with-action">
+      <input id="keyInput" type="password" autocomplete="off" placeholder="粘贴 API Key">
+      <button id="toggleKey" class="link-btn" type="button">显示</button>
+    </div>
+    <label class="check">
+      <input id="rememberKey" type="checkbox" checked>
+      记住密钥（仅此浏览器，下次打开自动填充）
+    </label>
+    <div id="keyMsg" class="msg"></div>
+    <div class="modal-actions">
+      <button id="clearKey" class="btn btn-ghost" type="button">清除已保存</button>
+      <button id="saveKey" class="btn btn-primary" type="button">验证并连接</button>
+    </div>
+  </div>
+</div>
+
+<div id="jobModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="jobTitle">
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <div>
+        <h3 id="jobTitle">任务详情</h3>
+        <p id="jobSubtitle"></p>
+      </div>
+      <button class="icon-btn" type="button" data-close="jobModal" aria-label="关闭">
+        <svg class="icon"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div id="jobDetail" class="detail"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "homeprint.apiKey";
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    apiKey: "",
+    type: "text",
+    file: null,
+    jobs: [],
+    device: null,
+    system: null,
+    polling: null,
+    verifying: false,
+  };
+
+  const STATUS = {
+    queued: ["排队中", ""],
+    preparing: ["准备中", "info"],
+    submitted: ["已提交", "info"],
+    printing: ["打印中", "progress"],
+    completed: ["已完成", "ok"],
+    failed: ["失败", "danger"],
+    cancelled: ["已取消", ""],
+    cancel_requested: ["取消中", "warn"],
+    unknown: ["状态未知", "warn"],
+  };
+
+  const STATE_LABELS = {
+    idle: "空闲",
+    printing: "打印中",
+    paused: "已暂停",
+    disabled: "已禁用",
+    stopping: "停止中",
+    unreachable: "离线",
+    unknown: "未知",
+  };
+
+  const EVENT_LABELS = {
+    queued: "已排队",
+    preparing: "准备中",
+    submitted: "已提交",
+    printing: "打印中",
+    completed: "已完成",
+    failed: "失败",
+    cancelled: "已取消",
+    cancel_requested: "取消中",
+    unknown: "状态未知",
+  };
+
+  const STAGE_LABELS = {
+    queued: "排队",
+    preparing: "准备",
+    submitted: "提交",
+    printing: "打印",
+    completed: "完成",
+    failed: "失败",
+    cancelled: "取消",
+    recover: "恢复",
+    cancel_requested: "取消中",
+  };
+
+  const PARAM_LABELS = {
+    page_count: "页数",
+    copies: "份数",
+    duplex: "双面",
+    color_mode: "颜色",
+    media_size: "纸张",
+    media_type: "介质",
+    print_quality: "质量",
+    orientation: "方向",
+    fit_to_page: "适应页面",
+    scale: "缩放",
+    page_ranges: "页码范围",
+    job_name: "任务名",
+    raw_format: "原始格式",
+  };
+
+  const SOURCE_LABELS = {
+    ipp_lpoptions: "设备 IPP 上报",
+    network_probe: "网络探测",
+    lpoptions: "CUPS 选项",
+    unavailable: "不可用",
+  };
+
+  const CONFIDENCE_LABELS = {
+    device_reported: "设备上报",
+    network_probe: "网络探测",
+    unknown: "未确认",
+  };
+
+  function sourceLabel(device) {
+    if (device.source) return SOURCE_LABELS[device.source] || device.source;
+    const sources = device.sources || {};
+    if (sources.ipp === "ok" && sources.ledm === "ok") return "IPP + HP LEDM";
+    if (sources.ipp === "ok") return "设备 IPP 上报";
+    if (sources.ledm === "ok") return "HP LEDM";
+    if (sources.cups === "ok") return "CUPS 队列";
+    return "网络探测";
+  }
+
+  const REASON_LABELS = {
+    queue_stopped: "打印队列已暂停或禁用",
+    media_empty: "纸盒可能缺纸",
+  };
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function parseDate(value) {
+    if (!value) return null;
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function relativeTime(value) {
+    const d = parseDate(value);
+    if (!d) return "—";
+    const diff = Date.now() - d.getTime();
+    if (diff < 0) return "刚刚";
+    if (diff < 60 * 1000) return "刚刚";
+    if (diff < 60 * 60 * 1000) return Math.floor(diff / 60000) + " 分钟前";
+    if (diff < 24 * 60 * 60 * 1000) return Math.floor(diff / 3600000) + " 小时前";
+    if (diff < 7 * 24 * 60 * 60 * 1000) return Math.floor(diff / 86400000) + " 天前";
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  function dateTime(value) {
+    const d = parseDate(value);
+    if (!d) return "—";
+    return d.toLocaleString("zh-CN", {
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+      hour12: false,
+    });
+  }
+
+  function shortId(id) {
+    return id ? String(id).slice(0, 8) : "—";
+  }
+
+  function typeLabel(job) {
+    const t = job.type || "";
+    if (t === "scan") return "扫描";
+    if (t === "batch") return "批量打印";
+    const name = (job.filename || "").toLowerCase();
+    if (name.endsWith(".pdf")) return "PDF";
+    if (/\.(docx?|xlsx?|pptx?)$/.test(name)) return "Office";
+    if (/\.(png|jpe?g|bmp|gif|tiff?)$/.test(name)) return "图片";
+    if (/\.(txt|log|csv|md|html?|rtf)$/.test(name)) return "文字";
+    return "打印";
+  }
+
+  function cleanFilename(name) {
+    let value = String(name || "").replace(/^[0-9a-f]{16,}_/i, "");
+    if (/^job\.txt$/i.test(value)) return "文字内容";
+    if (/^job\.bin$/i.test(value)) return "打印文件";
+    if (/^batch_[0-9a-f]+\.pdf$/i.test(value)) return "批量合并 PDF";
+    return value || "打印任务";
+  }
+
+  function jobTitle(job) {
+    if (job.filename) return cleanFilename(job.filename);
+    return typeLabel(job) + "任务";
+  }
+
+  function setConn(kind, text) {
+    const el = $("conn");
+    el.className = "conn " + (kind || "");
+    $("connText").textContent = text;
+  }
+
+  function toast(message, kind) {
+    const el = $("toast");
+    el.textContent = message;
+    el.className = "toast " + (kind || "");
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => el.classList.add("hidden"), 3200);
+  }
+
+  function setMsg(message, kind) {
+    const el = $("msg");
+    el.textContent = message || "";
+    el.className = "msg " + (kind || "");
+  }
+
+  function setKeyMsg(message, kind) {
+    const el = $("keyMsg");
+    el.textContent = message || "";
+    el.className = "msg " + (kind || "");
+  }
+
+  function openModal(id) {
+    const modal = $(id);
+    modal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    const input = modal.querySelector("input[type=password],input[type=text],input[type=number]");
+    if (input) {
+      setTimeout(() => input.focus(), 60);
+    } else {
+      modal.setAttribute("tabindex", "-1");
+      setTimeout(() => modal.focus(), 60);
+    }
+  }
+
+  function closeModal(id) {
+    $(id).classList.add("hidden");
+    if (!document.querySelector(".modal-backdrop:not(.hidden)")) {
+      document.body.style.overflow = "";
+    }
+  }
+
+  async function api(path, options) {
+    const opts = options || {};
+    const headers = new Headers(opts.headers || {});
+    if (state.apiKey) headers.set("X-API-Key", state.apiKey);
+    if (opts.body && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const res = await fetch(path, Object.assign({}, opts, { headers }));
+    const text = await res.text();
+    let data = {};
+    if (text) {
+      try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+    }
+    if (!res.ok) {
+      const err = new Error(
+        (data && data.error && data.error.message) ||
+        (data && data.message) ||
+        ("请求失败 (" + res.status + ")")
+      );
+      err.status = res.status;
+      err.payload = data;
+      throw err;
+    }
+    return data;
+  }
+
+  function storedKey() {
+    return localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY) || "";
+  }
+
+  function saveStoredKey(key, remember) {
+    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
+    if (!key) return;
+    if (remember) localStorage.setItem(STORAGE_KEY, key);
+    else sessionStorage.setItem(STORAGE_KEY, key);
+  }
+
+  async function verifyAndConnect(key, remember) {
+    const previous = state.apiKey;
+    state.apiKey = key;
+    try {
+      const system = await api("/api/system/status");
+      saveStoredKey(key, remember);
+      setKeyMsg("验证成功，已连接。", "ok");
+      setConn("online", "服务在线");
+      closeModal("keyModal");
+      startPolling();
+      await loadAll(system);
+      toast("已连接打印机服务", "ok");
+      return true;
+    } catch (err) {
+      state.apiKey = previous;
+      if (err.status === 401) {
+        setKeyMsg("密钥无效，请检查后重试。", "err");
+      } else {
+        setKeyMsg("无法连接服务：" + err.message, "err");
+      }
+      setConn("offline", "连接失败");
+      return false;
+    }
+  }
+
+  async function boot() {
+    // 兼容旧链接：?key=xxx 自动连接并记住，随后把密钥从地址栏移除。
+    const params = new URLSearchParams(location.search);
+    const urlKey = params.get("key") || "";
+    const initialJob = params.get("job") || "";
+    if (urlKey) {
+      saveStoredKey(urlKey, true);
+      params.delete("key");
+      const rest = params.toString();
+      history.replaceState({}, "", location.pathname + (rest ? "?" + rest : ""));
+    }
+    const key = urlKey || storedKey();
+    state.apiKey = key;
+    $("keyInput").value = key;
+    if (!key) {
+      setConn("loading", "需要密钥");
+      openModal("keyModal");
+      setKeyMsg("首次使用请输入 API Key；勾选“记住”后下次会自动填充。", "info");
+      return;
+    }
+    setConn("loading", "连接中");
+    try {
+      const system = await api("/api/system/status");
+      setConn("online", "服务在线");
+      startPolling();
+      await loadAll(system);
+      if (initialJob) openJob(initialJob);
+    } catch (err) {
+      if (err.status === 401) {
+        state.apiKey = "";
+        saveStoredKey("", false);
+        $("keyInput").value = "";
+        setConn("offline", "密钥无效");
+        openModal("keyModal");
+        setKeyMsg("已保存的密钥无效，请重新输入。", "err");
+      } else {
+        setConn("offline", "无法连接");
+        setMsg("无法连接服务：" + err.message, "err");
+      }
+    }
+  }
+
+  function startPolling() {
+    if (state.polling) clearInterval(state.polling);
+    state.polling = setInterval(() => {
+      if (document.hidden || !state.apiKey) return;
+      Promise.allSettled([loadJobs(true), loadSystem(true)]);
+    }, 15000);
+  }
+
+  function applySystem(data) {
+    state.system = data;
+    const q = (data.queue && data.queue.queued) || 0;
+    $("queueCount").textContent = String(q);
+  }
+
+  async function loadAll(initialSystem) {
+    if (initialSystem) applySystem(initialSystem);
+    const tasks = [loadDevice(), loadJobs(), loadApk()];
+    if (!initialSystem) tasks.push(loadSystem());
+    const results = await Promise.allSettled(tasks);
+    const firstError = results.find((r) => r.status === "rejected");
+    if (firstError && results.every((r) => r.status === "rejected")) {
+      throw firstError.reason;
+    }
+  }
+
+  async function loadSystem(quiet) {
+    try {
+      const data = await api("/api/system/status");
+      applySystem(data);
+      if (!quiet) setConn("online", "服务在线");
+      return data;
+    } catch (err) {
+      if (!quiet) {
+        setConn("offline", err.status === 401 ? "密钥无效" : "连接失败");
+      }
+      throw err;
+    }
+  }
+
+  function normalizeInk(ink, items) {
+    const labels = { black: "黑色", cyan: "青色", magenta: "品红", yellow: "黄色", photo: "照片黑" };
+    if (Array.isArray(items) && items.length) {
+      return items.map((item, index) => {
+        const name = item.label || item.name || ("墨盒 " + (index + 1));
+        let pct = typeof item.percent === "number" ? item.percent
+          : (typeof item.level === "number" ? item.level : null);
+        if (pct != null && pct <= 1) pct = Math.round(pct * 100);
+        return { name, pct, text: pct != null ? Math.round(pct) + "%" : (item.status || "已上报") };
+      });
+    }
+    if (!ink) return [];
+    let entries = [];
+    if (Array.isArray(ink)) {
+      entries = ink.map((v, i) => [labels[Object.keys(labels)[i]] || ("墨盒 " + (i + 1)), v]);
+    } else if (typeof ink === "object") {
+      entries = Object.entries(ink);
+    }
+    return entries.map(([name, value]) => {
+      let pct = null;
+      let text = "";
+      if (typeof value === "number") {
+        pct = value;
+      } else if (value && typeof value === "object") {
+        if (typeof value.level === "number") pct = value.level;
+        else if (typeof value.percent === "number") pct = value.percent;
+        if (value.status) text = String(value.status);
+      } else if (typeof value === "string") {
+        text = value;
+      }
+      if (pct != null && pct <= 1) pct = Math.round(pct * 100);
+      if (pct != null) text = Math.round(pct) + "%";
+      return { name: labels[name] || name, pct, text: text || "已上报" };
+    });
+  }
+
+  function renderDevice(device) {
+    state.device = device;
+    const online = !!device.online;
+    const stateKey = device.printer_state || device.state || "unknown";
+    const stateText = device.state_label || STATE_LABELS[stateKey] || stateKey;
+    $("printerName").textContent = device.printer || "homeprinter";
+
+    // 设备详情：型号 / 固件 / 序列号 / 累计页数（来自 HP LEDM）
+    const dev = device.device || {};
+    const usage = device.usage || {};
+    const meta = [];
+    if (dev.model) meta.push(dev.model);
+    if (dev.firmware) meta.push("固件 " + dev.firmware);
+    if (dev.serial) meta.push("SN " + dev.serial);
+    if (usage.total_pages != null) meta.push("累计 " + usage.total_pages + " 页");
+    if (usage.jam_events) meta.push("卡纸 " + usage.jam_events + " 次");
+    $("deviceMeta").textContent = meta.join(" · ");
+    $("statePill").textContent = stateText;
+    $("statePill").className = "pill " + (online ? (stateKey === "idle" ? "ok" : "info") : "danger");
+    $("onlineText").textContent = online
+      ? "设备在线 · 数据更新于 " + relativeTime(device.collected_at)
+      : "设备不可达" + (device.last_error ? " · " + device.last_error : "");
+
+    $("lastSuccess").textContent = device.last_success_at ? relativeTime(device.last_success_at) : "—";
+    $("sourceText").textContent = sourceLabel(device);
+    $("confidenceText").textContent = CONFIDENCE_LABELS[device.confidence] || device.confidence || "—";
+
+    const inkItems = device.ink && Array.isArray(device.ink.items) ? device.ink.items : null;
+    const inks = normalizeInk(device.ink_levels, inkItems);
+    if (inks.length) {
+      $("inkText").textContent = inks.map((i) => i.name + " " + i.text).join(" · ");
+      $("inkHint").textContent = "设备已上报墨量";
+    } else {
+      $("inkText").textContent = "未上报";
+      $("inkHint").textContent = "设备未返回墨量，不代表缺墨";
+    }
+
+    const paper = device.paper_status || {};
+    if (paper.tray1 != null) {
+      $("paperText").textContent = typeof paper.tray1 === "number" ? paper.tray1 + "%" : String(paper.tray1);
+      $("paperHint").textContent = paper.detail || "纸盒 1 状态";
+    } else if (paper.detail) {
+      $("paperText").textContent = String(paper.detail);
+      $("paperHint").textContent = "设备上报的纸张信息";
+    } else {
+      $("paperText").textContent = "未上报";
+      $("paperHint").textContent = "未获取到纸盒状态";
+    }
+
+    const reasons = Array.isArray(device.state_reasons) ? device.state_reasons : [];
+    const reasonLabels = Array.isArray(device.state_reason_labels) ? device.state_reason_labels : [];
+    const reasonText = reasonLabels.length
+      ? reasonLabels.join("；")
+      : reasons.map((r) => REASON_LABELS[r] || r).join("；");
+    const box = $("reasonBox");
+    if (!online) {
+      box.className = "notice danger";
+      box.textContent = "打印机当前不可达。请确认打印机电源、Wi-Fi 与 IP 地址是否变化。";
+      box.classList.remove("hidden");
+    } else if (reasonText) {
+      box.className = "notice";
+      box.textContent = reasonText;
+      box.classList.remove("hidden");
+    } else {
+      box.classList.add("hidden");
+    }
+  }
+
+  async function loadDevice(refresh) {
+    const btn = $("refreshDevice");
+    if (refresh) btn.disabled = true;
+    try {
+      const data = await api("/api/device/status" + (refresh ? "?refresh=1" : ""));
+      renderDevice(data);
+      return data;
+    } catch (err) {
+      $("onlineText").textContent = "状态读取失败：" + err.message;
+      $("statePill").textContent = "未知";
+      $("statePill").className = "pill danger";
+      throw err;
+    } finally {
+      if (refresh) btn.disabled = false;
+    }
+  }
+
+  function statusInfo(status) {
+    return STATUS[status] || [status || "未知", ""];
+  }
+
+  function renderJobs(jobs) {
+    state.jobs = jobs || [];
+    const list = $("jobsList");
+    const empty = $("jobsEmpty");
+    if (!state.jobs.length) {
+      list.innerHTML = "";
+      empty.classList.remove("hidden");
+      return;
+    }
+    empty.classList.add("hidden");
+    list.innerHTML = state.jobs.map((job) => {
+      const info = statusInfo(job.status);
+      const meta = [typeLabel(job), (job.copies || 1) + " 份", job.printer || "默认打印机"].join(" · ");
+      return (
+        '<button class="job-item" type="button" data-job="' + escapeHtml(job.job_id) + '">' +
+          '<span class="job-icon"><svg class="icon"><use href="#i-file"/></svg></span>' +
+          '<span class="job-body">' +
+            '<span class="job-top"><strong>' + escapeHtml(jobTitle(job)) + '</strong>' +
+              '<span class="status ' + info[1] + '">' + escapeHtml(info[0]) + '</span>' +
+            '</span>' +
+            '<span class="job-meta">' + escapeHtml(meta) + '</span>' +
+            '<span class="job-time">' + escapeHtml(relativeTime(job.created_at)) +
+              (job.error_code ? ' · ' + escapeHtml(job.error_code) : '') + '</span>' +
+          '</span>' +
+          '<svg class="icon" style="color:#b2bccb;margin-top:4px"><use href="#i-chevron"/></svg>' +
+        '</button>'
+      );
+    }).join("");
+    list.querySelectorAll("[data-job]").forEach((el) => {
+      el.addEventListener("click", () => openJob(el.getAttribute("data-job")));
+    });
+  }
+
+  async function loadJobs(quiet) {
+    const btn = $("refreshJobs");
+    if (!quiet) btn.classList.add("spin");
+    try {
+      const data = await api("/api/jobs?limit=20");
+      renderJobs(data.jobs || []);
+    } catch (err) {
+      if (!quiet) {
+        toast("任务读取失败：" + err.message, "err");
+        if (!state.jobs.length) {
+          $("jobsList").innerHTML = "";
+          const empty = $("jobsEmpty");
+          empty.textContent = "任务读取失败：" + err.message + "。可点右上角刷新重试。";
+          empty.classList.remove("hidden");
+        }
+      }
+    } finally {
+      if (!quiet) btn.classList.remove("spin");
+    }
+  }
+
+  async function loadPrinters() {
+    try {
+      const data = await api("/api/printers");
+      const printers = data.printers || [];
+      if (printers.length && !$("printerName").textContent.trim()) {
+        $("printerName").textContent = printers[0].name || "homeprinter";
+      }
+      return printers;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function loadApk() {
+    const card = $("apkCard");
+    try {
+      const data = await api("/api/app/version");
+      if (!data.available) {
+        card.classList.add("hidden");
+        return;
+      }
+      $("apkVer").textContent = "v" + (data.version_name || "—") +
+        " · " + Math.max(1, Math.round((data.size || 0) / 1024)) + " KB";
+      card.classList.remove("hidden");
+    } catch (_) {
+      card.classList.add("hidden");
+    }
+  }
+
+  async function downloadApk() {
+    const btn = $("apkBtn");
+    btn.disabled = true;
+    btn.textContent = "下载中…";
+    try {
+      const res = await fetch("/api/app/download", {
+        headers: state.apiKey ? { "X-API-Key": state.apiKey } : {},
+      });
+      if (!res.ok) {
+        let message = "HTTP " + res.status;
+        try {
+          const data = await res.json();
+          message = (data.error && data.error.message) || message;
+        } catch (_) { /* ignore */ }
+        throw new Error(message);
+      }
+      const blob = await res.blob();
+      const disposition = res.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : "home-print.apk";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast("APK 已开始下载", "ok");
+    } catch (err) {
+      toast("APK 下载失败：" + err.message, "err");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "下载";
+    }
+  }
+
+  async function openJob(id) {
+    openModal("jobModal");
+    $("jobTitle").textContent = "任务详情";
+    $("jobSubtitle").textContent = "正在加载…";
+    $("jobDetail").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+    try {
+      const job = await api("/api/jobs/" + encodeURIComponent(id));
+      renderJobDetail(job);
+    } catch (err) {
+      $("jobDetail").innerHTML = '<div class="empty">读取失败：' + escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  function renderJobDetail(job) {
+    const info = statusInfo(job.status);
+    $("jobTitle").textContent = jobTitle(job);
+    $("jobSubtitle").textContent = "任务 " + shortId(job.job_id) + " · " + dateTime(job.created_at);
+    const params = job.params || {};
+    const paramText = Object.keys(params).length
+      ? Object.entries(params).map(([k, v]) => {
+          const label = PARAM_LABELS[k] || k;
+          const value = typeof v === "object" ? JSON.stringify(v) : v;
+          return label + ": " + value;
+        }).join("\n")
+      : "无额外参数";
+
+    function eventDetail(e) {
+      const message = String(e.message || "").trim();
+      const map = {
+        completed: "打印完成",
+        submitted: "已提交到打印队列",
+        printing: "正在打印",
+        queued: "任务已登记",
+        preparing: "任务开始执行",
+      };
+      return [map[message] || message, e.detail, e.error].filter(Boolean).join(" ");
+    }
+
+    // 后端按最新事件在前返回；时间线按发生顺序展示。
+    const events = Array.isArray(job.events) ? job.events.slice().reverse() : [];
+    const timeline = events.length
+      ? events.map((e) => {
+          const label = EVENT_LABELS[e.status] || STAGE_LABELS[e.stage] || e.stage || "事件";
+          const detail = eventDetail(e);
+          return '<div class="event"><span class="dot"></span><div><strong>' +
+            escapeHtml(label) + '</strong><span>' + escapeHtml(dateTime(e.at || e.created_at)) +
+            (detail ? " · " + escapeHtml(detail) : "") + '</span></div></div>';
+        }).join("")
+      : '<div class="muted" style="font-size:12px">暂无事件记录</div>';
+
+    $("jobDetail").innerHTML =
+      '<div class="detail-grid">' +
+        '<div class="detail-cell"><span>状态</span><strong><span class="status ' + info[1] + '">' + escapeHtml(info[0]) + '</span></strong></div>' +
+        '<div class="detail-cell"><span>类型</span><strong>' + escapeHtml(typeLabel(job)) + '</strong></div>' +
+        '<div class="detail-cell"><span>份数</span><strong>' + escapeHtml(job.copies || 1) + ' 份</strong></div>' +
+        '<div class="detail-cell"><span>打印机</span><strong>' + escapeHtml(job.printer || "—") + '</strong></div>' +
+        '<div class="detail-cell"><span>创建时间</span><strong>' + escapeHtml(dateTime(job.created_at)) + '</strong></div>' +
+        '<div class="detail-cell"><span>完成时间</span><strong>' + escapeHtml(dateTime(job.finished_at)) + '</strong></div>' +
+      '</div>' +
+      (job.error_message ? '<div class="notice danger" style="margin:0">' + escapeHtml(job.error_message) + '</div>' : '') +
+      '<div class="detail-section"><h4>时间线</h4><div class="timeline">' + timeline + '</div></div>' +
+      '<div class="detail-section"><h4>打印参数</h4><div class="code">' + escapeHtml(paramText) + '</div></div>' +
+      (job.download_url ? '<div><a class="btn btn-ghost" href="' + escapeHtml(job.download_url) + '">下载扫描文件</a></div>' : '');
+  }
+
+  function switchType(type) {
+    state.type = type;
+    document.querySelectorAll(".tab").forEach((tab) => {
+      const active = tab.getAttribute("data-type") === type;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    $("pane-text").classList.toggle("hidden", type !== "text");
+    $("pane-file").classList.toggle("hidden", type !== "file");
+    $("pane-raw").classList.toggle("hidden", type !== "raw");
+  }
+
+  function setFile(file) {
+    state.file = file || null;
+    const info = $("fileInfo");
+    if (!file) {
+      info.classList.add("hidden");
+      info.innerHTML = "";
+      return;
+    }
+    const size = file.size > 1024 * 1024
+      ? (file.size / 1024 / 1024).toFixed(1) + " MB"
+      : Math.max(1, Math.round(file.size / 1024)) + " KB";
+    info.innerHTML = '<svg class="icon"><use href="#i-file"/></svg><b>' +
+      escapeHtml(file.name) + '</b><span class="muted">' + size + '</span>';
+    info.classList.remove("hidden");
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const comma = result.indexOf(",");
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error || new Error("文件读取失败"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function hexToBytes(text) {
+    const clean = text.replace(/[\s,]/g, "");
+    if (!clean.length) throw new Error("请输入原始数据");
+    if (!/^[0-9a-fA-F]+$/.test(clean)) throw new Error("十六进制格式不正确");
+    if (clean.length % 2) throw new Error("十六进制长度必须为偶数");
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i += 1) {
+      out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function rawToBase64(text) {
+    const clean = text.trim();
+    if (!clean) throw new Error("请输入原始数据");
+    if (/^[0-9a-fA-F\s,]+$/.test(clean)) {
+      return bytesToBase64(hexToBytes(clean));
+    }
+    try {
+      atob(clean);
+      return clean.replace(/\s/g, "");
+    } catch (_) {
+      throw new Error("既不是合法十六进制，也不是合法 Base64");
+    }
+  }
+
+  async function submitPrint() {
+    const btn = $("submit");
+    const label = $("submitLabel");
+    if (!state.apiKey) {
+      openModal("keyModal");
+      setKeyMsg("请先输入 API Key。", "err");
+      return;
+    }
+    setMsg("");
+    btn.disabled = true;
+    label.textContent = "提交中…";
+    try {
+      const body = { type: state.type, copies: Number($("copies").value) || 1 };
+      if (state.type === "text") {
+        const content = $("text").value;
+        if (!content.trim()) throw new Error("请输入要打印的文字");
+        body.content = content;
+        body.encoding = "raw";
+      } else if (state.type === "file") {
+        if (!state.file) throw new Error("请先选择文件");
+        body.content = await fileToBase64(state.file);
+        body.filename = state.file.name;
+      } else {
+        body.content = rawToBase64($("raw").value);
+        body.raw_format = $("rawfmt").value;
+      }
+      const printer = $("printerName").textContent.trim();
+      if (printer && printer !== "—") body.printer = printer;
+      const duplex = $("duplex").value;
+      const color = $("color").value;
+      const media = $("media").value;
+      if (duplex) body.duplex = duplex;
+      if (color) body.color_mode = color;
+      if (media) body.media_size = media;
+      const jobName = $("jobname").value.trim();
+      if (jobName) body.job_name = jobName;
+
+      const headers = {};
+      if (window.crypto && crypto.randomUUID) headers["Idempotency-Key"] = crypto.randomUUID();
+      const result = await api("/api/print", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+      setMsg("任务已提交，状态：" + statusInfo(result.status)[0] + "。可在右侧“最近任务”查看进度。", "ok");
+      toast("打印任务已提交", "ok");
+      await loadJobs(true);
+    } catch (err) {
+      setMsg("提交失败：" + err.message, "err");
+      toast("提交失败：" + err.message, "err");
+    } finally {
+      btn.disabled = false;
+      label.textContent = "提交打印";
+    }
+  }
+
+  function bind() {
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.addEventListener("click", () => switchType(tab.getAttribute("data-type")));
+    });
+
+    $("dropzone").addEventListener("click", () => $("file").click());
+    $("dropzone").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        $("file").click();
+      }
+    });
+    $("file").addEventListener("change", (e) => setFile(e.target.files && e.target.files[0]));
+    ["dragenter", "dragover"].forEach((name) => {
+      $("dropzone").addEventListener(name, (e) => {
+        e.preventDefault();
+        $("dropzone").classList.add("dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((name) => {
+      $("dropzone").addEventListener(name, (e) => {
+        e.preventDefault();
+        $("dropzone").classList.remove("dragover");
+      });
+    });
+    $("dropzone").addEventListener("drop", (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) setFile(file);
+    });
+
+    $("toggleOptions").addEventListener("click", () => {
+      const body = $("optionsBody");
+      const hidden = body.classList.toggle("hidden");
+      $("toggleOptions").textContent = hidden ? "展开" : "收起";
+    });
+
+    $("submit").addEventListener("click", submitPrint);
+    $("refreshJobs").addEventListener("click", () => loadJobs(false));
+    $("refreshStatus").addEventListener("click", async () => {
+      const btn = $("refreshStatus");
+      btn.classList.add("spin");
+      try {
+        await Promise.all([loadSystem(), loadDevice(true)]);
+        toast("状态已刷新", "ok");
+      } catch (err) {
+        toast("刷新失败：" + err.message, "err");
+      } finally {
+        btn.classList.remove("spin");
+      }
+    });
+    $("refreshDevice").addEventListener("click", async () => {
+      try {
+        await loadDevice(true);
+        toast("设备状态已刷新", "ok");
+      } catch (err) {
+        toast("刷新失败：" + err.message, "err");
+      }
+    });
+
+    $("apkBtn").addEventListener("click", downloadApk);
+
+    $("keyBtn").addEventListener("click", () => {
+      $("keyInput").value = state.apiKey || storedKey();
+      setKeyMsg("");
+      openModal("keyModal");
+    });
+    $("saveKey").addEventListener("click", async () => {
+      const key = $("keyInput").value.trim();
+      if (!key) {
+        setKeyMsg("请输入 API Key。", "err");
+        return;
+      }
+      $("saveKey").disabled = true;
+      setKeyMsg("正在验证…", "info");
+      await verifyAndConnect(key, $("rememberKey").checked);
+      $("saveKey").disabled = false;
+    });
+    $("keyInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("saveKey").click();
+    });
+    $("toggleKey").addEventListener("click", () => {
+      const input = $("keyInput");
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      $("toggleKey").textContent = show ? "隐藏" : "显示";
+    });
+    $("clearKey").addEventListener("click", () => {
+      state.apiKey = "";
+      saveStoredKey("", false);
+      $("keyInput").value = "";
+      setKeyMsg("已清除保存的密钥。", "info");
+      setConn("loading", "需要密钥");
+    });
+
+    document.querySelectorAll("[data-close]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close")));
+    });
+    document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) closeModal(backdrop.id);
+      });
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((el) => closeModal(el.id));
+      }
+    });
+  }
+
+  bind();
+  boot();
+})();
+</script>
+</body>
+</html>

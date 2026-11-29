@@ -14,6 +14,8 @@ from datetime import datetime
 from pathlib import Path
 
 import config
+import ipp
+import ledm
 from errors import ApiError, backend_timeout, internal_error, printer_unavailable, unsupported_option
 
 # 我们的参数 -> CUPS 选项名与取值映射
@@ -287,7 +289,11 @@ def send_raw(data: bytes, copies: int) -> str:
 
 
 def get_device_status(printer: str = "", *, refresh: bool = False) -> dict:
-    """F-18：区分网络可达、设备状态、墨量/纸张，未知字段返回 null 并标注 confidence。"""
+    """F-18 设备状态：合并 IPP（设备自身状态）+ CUPS（队列）+ HP LEDM（墨量/用量/固件）。
+
+    三路数据源各自独立降级：某一路失败只把对应字段置 null，不影响其余。
+    任何未经设备上报的数值一律返回 null，不伪造百分比。
+    """
     printer = printer or config.PRINTER_NAME
     now = time.monotonic()
     with _cap_lock:
@@ -295,10 +301,14 @@ def get_device_status(printer: str = "", *, refresh: bool = False) -> dict:
         if cached and not refresh and now - cached[0] < config.DEVICE_STATUS_CACHE_SECONDS:
             return cached[1]
 
-    online = False
+    warning = None
     if config.DRY_RUN:
         online = True
+        ipp_attrs = {"available": False}
+        ledm_data = {"status": {"available": False}, "consumables": {"available": False, "items": []},
+                     "device": {"available": False}, "usage": {"available": False}}
     else:
+        online = False
         try:
             with socket.create_connection((config.PRINTER_HOST, 631), timeout=3):
                 online = True
@@ -308,34 +318,93 @@ def get_device_status(printer: str = "", *, refresh: bool = False) -> dict:
                     online = True
             except OSError:
                 pass
+        # 采集三路数据（LEDM 与 IPP 内部已有超时与缓存，失败不抛）
+        try:
+            ipp_attrs = ipp.get_attributes(refresh=refresh)
+        except Exception:
+            ipp_attrs = {"available": False}
+        try:
+            ledm_data = ledm.collect()
+        except Exception:
+            ledm_data = {"status": {"available": False}, "consumables": {"available": False, "items": []},
+                         "device": {"available": False}, "usage": {"available": False}}
 
-    state = "unknown"
-    reasons = []
+    # ---- 队列状态（CUPS）----
+    queue_state = "unknown"
+    cups_ok = False
     if not config.DRY_RUN:
-        p = _run(["lpstat", "-p", printer], timeout=15)
-        text = p.stdout.lower()
-        for candidate in ("printing", "idle", "paused", "disabled", "stopping"):
-            if candidate in text:
-                state = candidate
-                break
-        if "paused" in text or "disabled" in text or "stopping" in text:
-            reasons.append("queue_stopped")
-        if "media" in text and ("empty" in text or "out" in text):
-            reasons.append("media_empty")
+        try:
+            p = _run(["lpstat", "-p", printer], timeout=15)
+            text = p.stdout.lower()
+            cups_ok = True
+            for candidate in ("printing", "idle", "paused", "disabled", "stopping"):
+                if candidate in text:
+                    queue_state = candidate
+                    break
+        except Exception:
+            # CUPS 客户端不可用不影响设备状态判定（IPP 已给出权威状态）
+            cups_ok = False
 
+    # ---- 状态优先级：IPP 设备状态 > CUPS 队列状态 ----
+    if ipp_attrs.get("available"):
+        state = ipp_attrs.get("state") or queue_state
+        state_label = ipp_attrs.get("state_label") or state
+        state_category = ipp_attrs.get("state_code")
+        reasons = [r["code"] for r in ipp_attrs.get("reasons", [])]
+        reason_labels = [r["label"] for r in ipp_attrs.get("reasons", [])]
+    else:
+        state = "unreachable" if not online else queue_state
+        state_label = {"idle": "空闲", "printing": "打印中", "paused": "已暂停",
+                       "disabled": "已停用", "stopping": "停止中",
+                       "unreachable": "不可达"}.get(state, "未知")
+        state_category = None
+        reasons, reason_labels = [], []
+
+    if not online:
+        state, state_label = "unreachable", "不可达"
+
+    # ---- 墨量：LEDM 优先，兼容旧字段 ----
+    consumables = ledm_data.get("consumables") or {}
+    ink_items = consumables.get("items") or []
+    ink_levels = {i["label"]: i["percent"] for i in ink_items if i.get("label")}
+
+    # ---- 兼容旧结构 ----
     result = {
         "online": online,
         "printer": printer,
-        "printer_state": state if online else "unreachable",
+        "printer_state": state,
+        "state": state,
+        "state_label": state_label,
+        "state_category": state_category,
         "state_reasons": reasons,
-        "ink_levels": None,
+        "state_reason_labels": reason_labels,
+        "queue_state": queue_state,
+        "accepting_jobs": ipp_attrs.get("accepting_jobs"),
+        "queued_jobs": ipp_attrs.get("queued_jobs"),
+        "ink_levels": ink_levels or None,
+        "ink": {
+            "available": bool(consumables.get("available")),
+            "items": ink_items,
+            "min_percent": consumables.get("min_percent"),
+        },
         "paper_status": {"tray1": None, "detail": None},
-        "source": "ipp_lpoptions" if online else "network_probe",
+        "device": ledm_data.get("device") or {"available": False},
+        "usage": ledm_data.get("usage") or {"available": False},
+        "alerts": (ledm_data.get("status") or {}).get("alerts") or [],
+        "power_state": (ledm_data.get("status") or {}).get("category"),
+        "media_default": ipp_attrs.get("media_default"),
+        "sources": {
+            "ipp": "ok" if ipp_attrs.get("available") else "unavailable",
+            "ledm": "ok" if (ledm_data.get("device") or {}).get("available") else "unavailable",
+            "cups": "ok" if cups_ok else "unavailable",
+        },
         "collected_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "confidence": "device_reported" if online and state != "unknown" else "unknown",
+        "confidence": "device_reported" if (ipp_attrs.get("available") or ink_items) else
+                      ("network_probe" if online else "unknown"),
         "last_success_at": datetime.now().astimezone().isoformat(timespec="seconds") if online else None,
         "last_error": None if online else "设备不可达",
-        "note": "墨量与纸盒精确读数需设备/IPP 实测支持；未实测时返回 null，不伪造百分比。",
+        "note": ("墨量来自 HP LEDM ConsumableConfigDyn，累计页数来自 ProductUsageDyn；"
+                 "纸张传感器该机型未通过 IPP/LEDM 暴露，故为 null。"),
     }
     with _cap_lock:
         _status_cache[printer] = (now, result)

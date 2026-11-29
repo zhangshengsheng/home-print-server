@@ -64,6 +64,20 @@ button{margin-top:16px;background:#2563eb;color:#fff;border:0;border-radius:7px;
 button:hover{background:#1d4ed8}
 .row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1;min-width:150px}
 #msg{margin-top:14px;font-size:13px;white-space:pre-wrap}.ok{color:#15803d}.err{color:#dc2626}
+.card{background:#fafbfc;border:1px solid #e8ebf0;border-radius:10px;padding:14px;margin-top:14px}
+.devhead{display:flex;align-items:center;gap:8px;font-size:14px;flex-wrap:wrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#cbd5e1;display:inline-block;flex:none}
+.dot.ok{background:#16a34a;box-shadow:0 0 0 3px #16a34a22}
+.dot.warn{background:#f59e0b;box-shadow:0 0 0 3px #f59e0b22}
+.dot.err{background:#dc2626;box-shadow:0 0 0 3px #dc262622}
+.muted{color:#8a9099;font-size:12px}
+.inks{display:flex;gap:16px;flex-wrap:wrap;margin-top:13px}
+.ink{flex:1;min-width:150px}
+.inktop{display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;gap:8px}
+.bar{height:8px;background:#e8ebf0;border-radius:5px;overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:5px;transition:width .35s ease}
+.devinfo{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:7px 16px;margin-top:13px;font-size:12px;color:#6b7280}
+.devinfo b{color:#1f2329;font-weight:600}
 table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
 th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
 .badge{display:inline-block;padding:2px 7px;border-radius:10px;background:#eef2ff;color:#3730a3}
@@ -74,6 +88,13 @@ th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
 <div id="apkbox" style="background:#eff6ff;border:1px solid #dbeafe;border-radius:8px;padding:10px 12px;margin-top:12px;font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
 <span>Android 客户端：<b id="apkver">检测中…</b></span>
 <button id="apkdl" style="margin:0;padding:6px 14px">下载 APK</button></div>
+<div class="card">
+<div class="devhead"><span class="dot" id="devdot"></span><b>设备状态</b>
+<span id="devstate" style="color:#2563eb">加载中…</span>
+<span class="muted" id="devmodel"></span></div>
+<div class="inks" id="inkrow"><span class="muted">读取墨量…</span></div>
+<div class="devinfo" id="devinfo"></div>
+</div>
 <div class="row"><div><label>打印方式</label><select id="type">
 <option value="text">文字</option><option value="file">文件 (PDF/图片/Office)</option>
 <option value="raw">原始数据 (PCL/ESC-POS)</option></select></div>
@@ -115,12 +136,50 @@ $('submit').onclick=async()=>{
 };
 async function loadJobs(){try{const d=await req('/api/jobs?limit=20');$('jobs').querySelector('tbody').innerHTML=d.jobs.map(j=>`<tr><td>${j.job_id}</td><td>${j.created_at}</td><td>${j.type}</td><td>${j.status}</td><td>${j.filename||'-'}</td></tr>`).join('');}catch(e){}}
 $('refresh').onclick=loadJobs;
-$('devbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/device/status'),null,2);};
+$('devbtn').onclick=async()=>{await loadDevice();$('extra').textContent=JSON.stringify(await req('/api/device/status?refresh=1'),null,2);};
 $('capbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/printers/'+(($('printer').value.trim()||'homeprinter'))+'/capabilities'),null,2);};
+async function loadDevice(){
+ try{
+  const d=await req('/api/device/status');
+  const ink=d.ink||{},us=d.usage||{},dev=d.device||{};
+  const mp=ink.min_percent;
+  const dot=$('devdot');
+  dot.className='dot '+(d.online?(mp!==null&&mp!==undefined&&mp<=10?'warn':'ok'):'err');
+  $('devstate').textContent=d.state_label||d.state||'未知';
+  $('devmodel').textContent=dev.model?('· '+dev.model):'';
+  const items=ink.items||[];
+  $('inkrow').innerHTML=items.length?items.map(i=>{
+   const p=i.percent,c=p===null||p===undefined?'#94a3b8':(p<=10?'#dc2626':(p<=25?'#f59e0b':i.color));
+   const w=p===null||p===undefined?0:Math.max(2,p);
+   return `<div class="ink"><div class="inktop"><span>${i.name}${i.cartridge?' · '+i.cartridge:''}</span>
+<span style="font-weight:600;color:${c}">${p===null||p===undefined?'未知':p+'%'}</span></div>
+<div class="bar"><i style="width:${w}%;background:${c}"></i></div></div>`;
+  }).join(''):'<span class="muted">该机型未通过接口提供墨量</span>';
+  const rows=[
+   ['型号',dev.model],['序列号',dev.serial],['固件',dev.firmware],
+   ['双面单元',dev.duplex_unit==='Installed'?'已安装':dev.duplex_unit],
+   ['累计页数',us.total_pages],['黑白 / 彩色',us.total_pages?`${us.monochrome_pages} / ${us.color_pages}`:null],
+   ['卡纸次数',us.jam_events],['默认纸张',d.media_default],
+   ['队列任务',d.queued_jobs],['接受任务',d.accepting_jobs===null||d.accepting_jobs===undefined?null:(d.accepting_jobs?'是':'否')]
+  ].filter(r=>r[1]!==null&&r[1]!==undefined&&r[1]!=='');
+  $('devinfo').innerHTML=rows.map(r=>`<div>${r[0]}：<b>${r[1]}</b></div>`).join('');
+ }catch(e){$('devdot').className='dot err';$('devstate').textContent='读取失败：'+e.message;}
+}
 async function loadApk(){try{const d=await req('/api/app/version');$('apkver').textContent=d.available?('v'+d.version_name+'（'+Math.round(d.size/1024)+' KB，'+d.sha256.slice(0,12)+'…）'):'未内置';
 $('apkdl').onclick=async()=>{try{const k=$('key').value.trim();const r=await fetch('/api/app/download',{headers:{'X-API-Key':k}});if(!r.ok){const j=await r.json().catch(()=>({}));throw Error((j.error&&j.error.message)||('HTTP '+r.status));}const b=await r.blob();const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=(r.headers.get('Content-Disposition','').match(/filename="([^"]+)"/)||[])[1]||'home-print.apk';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(u);}catch(e){$('apkver').textContent='下载失败：'+e.message;}};}catch(e){$('apkver').textContent='不可用';}}
-loadJobs();loadApk();setInterval(loadJobs,15000);
+loadJobs();loadApk();loadDevice();setInterval(loadJobs,15000);setInterval(loadDevice,30000);
 </script></body></html>"""
+
+
+_INDEX_FILE = Path(__file__).resolve().parent / "web" / "index.html"
+
+
+def _load_index() -> str:
+    """优先读取独立前端文件；容器漏拷 web/ 时回退到内置页面。"""
+    try:
+        return _INDEX_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return INDEX_HTML
 
 
 # ----------------------------- 请求处理 -----------------------------
@@ -242,8 +301,12 @@ class Handler(BaseHTTPRequestHandler):
                 })
             # 首页是不含密钥的静态表单，放行；密钥只在 API 请求头中传递，
             # 这样即使 ALLOW_QUERY_KEY=false，浏览器也能打开界面并正常调用。
-            if method == "GET" and path in ("/", "/favicon.ico"):
-                return self._html(INDEX_HTML if path == "/" else "")
+            if method == "GET" and path == "/":
+                return self._html(_load_index())
+            if method == "GET" and path == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
             self._guard(query)
 
             if method == "GET" and path == "/api/system/status":
