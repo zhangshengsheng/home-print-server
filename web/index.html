@@ -1089,6 +1089,8 @@
   async function loadAll(initialSystem) {
     if (initialSystem) applySystem(initialSystem);
     const tasks = [loadDevice(), loadJobs(), loadApk(), loadServerInfo(), loadSettings()];
+    // 进页面静默查一次镜像是否落后（走服务端 5 分钟缓存，不额外压 GitHub）
+    setTimeout(() => checkServerUpdate(true), 2500);
     if (!initialSystem) tasks.push(loadSystem());
     const results = await Promise.allSettled(tasks);
     const firstError = results.find((r) => r.status === "rejected");
@@ -1478,20 +1480,23 @@
     return list.map((a) => a.source + (a.ok ? " ✓" : " ✗ " + (a.reason || ""))).join("　");
   }
 
-  async function checkServerUpdate() {
+  async function checkServerUpdate(silent) {
+    // silent=true：页面加载时自动查一次，失败不弹红字，只静默显示角标
     const btn = $("srvBtn");
     const note = $("srvNote");
     const original = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "检查中…";
+    if (!silent) {
+      btn.disabled = true;
+      btn.textContent = "检查中…";
+    }
     try {
-      const d = await api("/api/server/check-update?refresh=1");
-      note.className = "srv-note show";
+      const d = await api("/api/server/check-update" + (silent ? "" : "?refresh=1"));
       $("srvBadge").classList.add("hidden");
       $("srvCard").classList.remove("has-update");
       const trace = traceText(d);
       if (!d.checked) {
-        note.classList.add("err");
+        if (silent) return;
+        note.className = "srv-note show err";
         const lines = [escapeHtml(d.message || "无法检查更新")];
         if (d.hint) lines.push(escapeHtml(d.hint));
         lines.push("当前镜像构建号 <code>" + escapeHtml(d.local_sha_short || "未注入") +
@@ -1501,6 +1506,7 @@
           (trace ? "<span class=\"srv-trace\">已尝试：" + escapeHtml(trace) + "</span>" : "");
         return;
       }
+      note.className = "srv-note show";
       if (!d.update_available) {
         note.classList.add("ok");
         note.innerHTML = escapeHtml(d.message) +
@@ -1518,11 +1524,14 @@
         "</code>。在 NAS 项目目录执行：<br>" + cmds +
         (d.source_label ? "<span class=\"srv-trace\">来源：" + escapeHtml(d.source_label) + "</span>" : "");
     } catch (err) {
+      if (silent) return;
       note.className = "srv-note show err";
       note.textContent = "检查失败：" + friendlyError(err);
     } finally {
-      btn.disabled = false;
-      btn.textContent = original;
+      if (!silent) {
+        btn.disabled = false;
+        btn.textContent = original;
+      }
     }
   }
 
@@ -2051,7 +2060,7 @@
     });
 
     $("apkBtn").addEventListener("click", downloadApk);
-    $("srvBtn").addEventListener("click", checkServerUpdate);
+    $("srvBtn").addEventListener("click", () => checkServerUpdate(false));
 
     $("keyBtn").addEventListener("click", () => {
       $("keyInput").value = state.apiKey || storedKey();
