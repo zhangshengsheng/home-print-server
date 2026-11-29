@@ -107,6 +107,7 @@ services:
 
     volumes:
       # V1.2：任务数据库、扫描文件、上传临时文件和日志必须持久化
+      # ./data 里除任务库外，还存 settings.json（设置页写入）与 backups/（打印文件备份）
       - ./data:/app/data
 
     # 如果 NAS 上 bridge 网络访问不到打印机，可改用 host 网络：

@@ -9,9 +9,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import archive
 import config
 import printer
 import security
+import settings
 from store import JobStore, TERMINAL_STATES
 
 log = lambda msg: print(f"[WORKER] {msg}", flush=True)
@@ -198,7 +200,9 @@ class WorkerManager:
             try:
                 self._cleanup_files()
                 result = self.store.cleanup(config.JOB_RETENTION_DAYS)
-                log(f"清理完成: {result}")
+                keep_days = settings.get("files", "keep_days", 365)
+                archived = archive.cleanup(int(keep_days))
+                log(f"清理完成: {result} 备份清理: {archived}")
             except Exception as e:
                 log(f"清理异常: {e}")
 

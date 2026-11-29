@@ -267,6 +267,39 @@
   @media (prefers-reduced-motion:reduce){
     *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   }
+  /* 设备信息分色：型号/固件/序列号/累计/卡纸各自可辨 */
+  .device-meta{display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;margin-top:5px;font-size:11.5px;line-height:1.6}
+  .device-meta .dm{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+  .device-meta .dm-model{color:#152033;font-weight:650}
+  .device-meta .dm-fw{color:#2563eb;font-variant-numeric:tabular-nums}
+  .device-meta .dm-sn{color:#0f9f6e;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+  .device-meta .dm-pages{color:#7c3aed;font-weight:600;font-variant-numeric:tabular-nums}
+  .device-meta .dm-jam{color:#b45309;font-weight:600}
+  .device-meta .dm-jam.bad{color:#dc2626}
+  .device-meta .dm-dot{color:#cbd5e1}
+
+  /* 设置面板 */
+  .settings-section{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}
+  .settings-section:first-of-type{border-top:0;padding-top:0;margin-top:0}
+  .settings-section h4{margin:0 0 4px;font-size:13.5px;letter-spacing:-.01em}
+  .settings-section .desc{margin:0 0 12px;font-size:11.5px;color:var(--muted);line-height:1.55}
+  .switch{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);margin-bottom:10px}
+  .switch span{font-size:12.5px;color:#3c4a5e;line-height:1.4}
+  .switch small{display:block;color:var(--muted);font-size:10.5px;margin-top:2px}
+  .switch input{width:17px;height:17px;accent-color:var(--accent);flex:none}
+  .backup-stats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .stat-chip{flex:1;min-width:104px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:9px 11px;font-size:11px;color:var(--muted)}
+  .stat-chip b{display:block;color:var(--text);font-size:14px;margin-bottom:2px;font-variant-numeric:tabular-nums}
+  .backup-list{max-height:224px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+  .backup-item{display:flex;align-items:center;gap:9px;padding:9px 11px;border-bottom:1px solid var(--line);font-size:12px}
+  .backup-item:last-child{border-bottom:0}
+  .backup-item .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .backup-item .size{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .backup-item .acts{display:flex;gap:6px;flex:none}
+  .backup-empty,.backup-loading{padding:18px;text-align:center;color:var(--muted);font-size:12px}
+  .meta-line{display:grid;grid-template-columns:88px 1fr;gap:6px 10px;font-size:12px;line-height:1.6}
+  .meta-line dt{color:var(--muted)}
+  .meta-line dd{margin:0;word-break:break-all}
 </style>
 </head>
 <body>
@@ -274,6 +307,7 @@
   <symbol id="i-printer" viewBox="0 0 24 24"><path d="M7 8V4h10v4"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7" rx="1.5"/><path d="M17 11h.01"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 1.7 5"/><path d="M20 4v7h-7"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.5" cy="15.5" r="4.5"/><path d="M12 12 21 3"/><path d="M17 7l2 2"/><path d="M19 5l2 2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.2 14.6a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.8 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.44 15a1.7 1.7 0 0 0-1.55-1.03H2.8a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.44 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.8 4.54a1.7 1.7 0 0 0 1.03-1.55V2.9a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1.03h.09a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1.03z"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
@@ -300,6 +334,9 @@
     </div>
     <div class="top-actions">
       <div id="conn" class="conn loading"><span class="dot"></span><span id="connText">连接中</span></div>
+      <button id="settingsBtn" class="btn btn-ghost" type="button">
+        <svg class="icon"><use href="#i-gear"/></svg><span>设置</span>
+      </button>
       <button id="keyBtn" class="btn btn-ghost" type="button">
         <svg class="icon"><use href="#i-key"/></svg><span>API 密钥</span>
       </button>
@@ -314,7 +351,7 @@
           <div>
             <div class="eyebrow">当前打印机</div>
             <h2 id="printerName">homeprinter</h2>
-            <div id="deviceMeta" class="muted" style="font-size:12px;line-height:1.5;margin-top:2px"></div>
+            <div id="deviceMeta" class="muted device-meta" style="margin-top:4px"></div>
             <div class="state-line">
               <span id="statePill" class="pill">等待状态</span>
               <span id="onlineText" class="muted">正在读取设备状态…</span>
@@ -535,6 +572,122 @@
   </div>
 </div>
 
+<div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <div>
+        <h3 id="settingsTitle">设置</h3>
+        <p>这里的取值会同时作用于网页、App 与 API 调用；修改后需保存才生效。</p>
+      </div>
+      <button class="icon-btn" type="button" data-close="settingsModal" aria-label="关闭">
+        <svg class="icon"><use href="#i-close"/></svg>
+      </button>
+    </div>
+
+    <section class="settings-section">
+      <h4>打印默认值</h4>
+      <p class="desc">新建打印时预填的参数。选「设备默认」表示不显式指定，由打印机自行决定。</p>
+      <div class="form-grid">
+        <label>份数<input id="s_copies" type="number" min="1" max="50" value="1"></label>
+        <label>颜色
+          <select id="s_color">
+            <option value="color">彩色</option>
+            <option value="monochrome">黑白</option>
+            <option value="">设备默认</option>
+          </select>
+        </label>
+        <label>纸张
+          <select id="s_media">
+            <option value="A4">A4</option>
+            <option value="A5">A5</option>
+            <option value="B5">B5</option>
+            <option value="Letter">Letter</option>
+            <option value="">设备默认</option>
+          </select>
+        </label>
+        <label>单双面
+          <select id="s_duplex">
+            <option value="none">单面</option>
+            <option value="long_edge">长边双面</option>
+            <option value="short_edge">短边双面</option>
+            <option value="">设备默认</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <h4>文件与备份</h4>
+      <p class="desc">提交打印的文件会在 NAS 上留一份副本，方便重打和留档。上传临时目录仍只保留 24 小时，备份按下方天数保留。</p>
+      <label class="switch">
+        <span>保存打印文件副本<small>关闭后不再归档新文件，已有的仍按保留期清理</small></span>
+        <input id="s_archive" type="checkbox" checked>
+      </label>
+      <div class="form-grid">
+        <label>备份保留天数<input id="s_keep" type="number" min="1" max="3650" value="365"></label>
+        <label>备份目录（只读）<input id="s_arc_dir" type="text" readonly></label>
+      </div>
+      <div class="backup-stats" style="margin-top:12px">
+        <div class="stat-chip"><b id="s_arc_count">—</b>备份文件</div>
+        <div class="stat-chip"><b id="s_arc_size">—</b>占用空间</div>
+        <div class="stat-chip"><b id="s_arc_today">—</b>今日新增</div>
+      </div>
+      <div id="s_files" class="backup-list"><div class="backup-loading">加载中…</div></div>
+    </section>
+
+    <section class="settings-section">
+      <h4>墨水监控</h4>
+      <p class="desc">后台按周期采样四色墨量并写入历史，用于日耗与剩余天数估算；低墨时按下方阈值触发通知。</p>
+      <label class="switch">
+        <span>启用后台采样<small>关闭后仍可手动刷新设备状态，但没有趋势与自动告警</small></span>
+        <input id="s_mon_on" type="checkbox" checked>
+      </label>
+      <div class="form-grid">
+        <label>采样间隔（分钟）<input id="s_mon_int" type="number" min="5" max="1440" value="30"></label>
+        <label>低墨阈值（%）<input id="s_mon_low" type="number" min="1" max="99" value="20"></label>
+        <label>临界阈值（%）<input id="s_mon_crit" type="number" min="1" max="99" value="5"></label>
+        <label>提前预警（天，0 关闭）<input id="s_mon_fc" type="number" min="0" max="365" value="10"></label>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <h4>通知</h4>
+      <p class="desc">支持企业微信、钉钉、飞书机器人等 Webhook。地址属于敏感信息，保存后只回显掩码。</p>
+      <div class="form-grid">
+        <label>渠道
+          <select id="s_wh_type">
+            <option value="wecom">企业微信机器人</option>
+            <option value="dingtalk">钉钉机器人</option>
+            <option value="feishu">飞书机器人</option>
+            <option value="serverchan">Server 酱</option>
+            <option value="bark">Bark</option>
+            <option value="ntfy">ntfy</option>
+            <option value="telegram">Telegram</option>
+            <option value="generic">通用 Webhook</option>
+          </select>
+        </label>
+        <label>Webhook 地址<input id="s_wh_url" type="text" placeholder="https://…"></label>
+      </div>
+      <button id="s_test_notify" class="btn btn-ghost" type="button" style="margin-top:10px">发送测试通知</button>
+    </section>
+
+    <section class="settings-section">
+      <h4>关于</h4>
+      <dl class="meta-line">
+        <dt>服务版本</dt><dd id="s_ver">—</dd>
+        <dt>配置文件</dt><dd id="s_path">—</dd>
+        <dt>单次上限</dt><dd id="s_upload">—</dd>
+      </dl>
+    </section>
+
+    <div id="s_msg" class="msg"></div>
+    <div class="modal-actions">
+      <button id="s_reset" class="btn btn-ghost" type="button">恢复默认</button>
+      <button id="s_save" class="btn btn-primary" type="button">保存设置</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
 <script>
@@ -551,6 +704,7 @@
     jobs: [],
     device: null,
     system: null,
+    settings: null,
     polling: null,
     verifying: false,
   };
@@ -904,7 +1058,7 @@
 
   async function loadAll(initialSystem) {
     if (initialSystem) applySystem(initialSystem);
-    const tasks = [loadDevice(), loadJobs(), loadApk()];
+    const tasks = [loadDevice(), loadJobs(), loadApk(), loadSettings()];
     if (!initialSystem) tasks.push(loadSystem());
     const results = await Promise.allSettled(tasks);
     const firstError = results.find((r) => r.status === "rejected");
@@ -970,16 +1124,17 @@
     const stateText = device.state_label || STATE_LABELS[stateKey] || stateKey;
     $("printerName").textContent = device.printer || "homeprinter";
 
-    // 设备详情：型号 / 固件 / 序列号 / 累计页数（来自 HP LEDM）
+    // 设备详情：型号 / 固件 / 序列号 / 累计页数（来自 HP LEDM），分色以便一眼抓重点
     const dev = device.device || {};
     const usage = device.usage || {};
-    const meta = [];
-    if (dev.model) meta.push(dev.model);
-    if (dev.firmware) meta.push("固件 " + dev.firmware);
-    if (dev.serial) meta.push("SN " + dev.serial);
-    if (usage.total_pages != null) meta.push("累计 " + usage.total_pages + " 页");
-    if (usage.jam_events) meta.push("卡纸 " + usage.jam_events + " 次");
-    $("deviceMeta").textContent = meta.join(" · ");
+    const parts = [];
+    const pushMeta = (cls, text) => parts.push('<span class="dm ' + cls + '">' + escapeHtml(text) + "</span>");
+    if (dev.model) pushMeta("dm-model", dev.model);
+    if (dev.firmware) pushMeta("dm-fw", "固件 " + dev.firmware);
+    if (dev.serial) pushMeta("dm-sn", "SN " + dev.serial);
+    if (usage.total_pages != null) pushMeta("dm-pages", "累计 " + usage.total_pages + " 页");
+    if (usage.jam_events) pushMeta("dm-jam", "卡纸 " + usage.jam_events + " 次");
+    $("deviceMeta").innerHTML = parts.join('<span class="dm dm-dot">·</span>');
     $("statePill").textContent = stateText;
     $("statePill").className = "pill " + (online ? (stateKey === "idle" ? "ok" : "info") : "danger");
     $("onlineText").textContent = online
@@ -998,16 +1153,27 @@
       $("inkText").textContent = min != null
         ? "最低 " + min + "% · 共 " + inks.length + " 色"
         : inks.map((i) => i.name + " " + i.text).join(" · ");
-      $("inkHint").textContent = "来源 HP LEDM inkTank，四色独立读数";
+      $("inkHint").textContent = (device.ink && device.ink.coarse)
+        ? "档位读数（满 / 较高 / 中 / 低 / 空）· 满箱时长期 100% 属正常"
+        : "来源 HP LEDM inkTank，四色独立读数";
     } else {
       $("inkText").textContent = "未上报";
       $("inkHint").textContent = "设备未返回墨量，不代表缺墨";
     }
 
     const paper = device.paper_status || {};
-    if (paper.tray1 != null) {
-      $("paperText").textContent = typeof paper.tray1 === "number" ? paper.tray1 + "%" : String(paper.tray1);
-      $("paperHint").textContent = paper.detail || "纸盒 1 状态";
+    const paperFlags = paper.has_paper != null ? paper.has_paper : paper.tray1;
+    const trayList = Array.isArray(paper.trays) ? paper.trays : [];
+    const tray = trayList[0] || {};
+    if (typeof paperFlags === "boolean") {
+      // 这台机型只报"有纸/缺纸"，不报剩余百分比 —— 不把 true 直接显示给用户
+      $("paperText").textContent = paperFlags ? "有纸" : "缺纸";
+      const size = tray.size ? String(tray.size).replace(/^iso_/, "").replace(/_/g, " ") : "";
+      const plex = tray.plex === "Duplex" ? " · 双面单元" : "";
+      $("paperHint").textContent = paper.detail || ((tray.id || "Tray1") + (size ? " · " + size : "") + plex);
+    } else if (typeof paper.tray1 === "number") {
+      $("paperText").textContent = paper.tray1 + "%";
+      $("paperHint").textContent = paper.detail || "纸盒 1 余量";
     } else if (paper.detail) {
       $("paperText").textContent = String(paper.detail);
       $("paperHint").textContent = "设备上报的纸张信息";
@@ -1419,6 +1585,213 @@
     }
   }
 
+  // ---------------- 设置中心与文件备份 ----------------
+  function setSMsg(message, kind) {
+    const el = $("s_msg");
+    el.textContent = message || "";
+    el.className = "msg " + (kind || "");
+  }
+
+  function fillSettingsForm(data) {
+    const s = (data && data.settings) || {};
+    const p = s.print || {}, f = s.files || {}, m = s.monitor || {}, n = s.notify || {};
+    const meta = (data && data.meta) || {};
+    $("s_copies").value = p.copies != null ? p.copies : 1;
+    $("s_color").value = p.color_mode != null ? p.color_mode : "color";
+    $("s_media").value = p.media_size != null ? p.media_size : "A4";
+    $("s_duplex").value = p.duplex != null ? p.duplex : "none";
+    $("s_archive").checked = !!f.archive_enabled;
+    $("s_keep").value = f.keep_days != null ? f.keep_days : 365;
+    $("s_mon_on").checked = !!m.enabled;
+    $("s_mon_int").value = m.interval_minutes != null ? m.interval_minutes : 30;
+    $("s_mon_low").value = m.low_threshold != null ? m.low_threshold : 20;
+    $("s_mon_crit").value = m.critical_threshold != null ? m.critical_threshold : 5;
+    $("s_mon_fc").value = m.forecast_days != null ? m.forecast_days : 10;
+    $("s_wh_type").value = n.webhook_type || "wecom";
+    $("s_wh_url").value = "";
+    $("s_wh_url").placeholder = n.webhook_url_set
+      ? "已配置（" + (n.webhook_url_masked || "") + "），留空表示不修改"
+      : "https://…";
+    $("s_ver").textContent = meta.version ? "V" + meta.version : "—";
+    $("s_path").textContent = meta.path || "—";
+    $("s_upload").textContent = meta.max_upload_mb ? meta.max_upload_mb + " MB / 次" : "—";
+  }
+
+  function applyPrintDefaults(data) {
+    const p = (data && data.settings && data.settings.print) || null;
+    if (!p) return;
+    $("copies").value = p.copies != null ? p.copies : 1;
+    $("color").value = p.color_mode || "";
+    $("media").value = p.media_size || "";
+    $("duplex").value = p.duplex || "";
+  }
+
+  async function loadSettings() {
+    try {
+      const data = await api("/api/settings");
+      state.settings = data.settings || null;
+      fillSettingsForm(data);
+      applyPrintDefaults(data);
+      return data;
+    } catch (err) {
+      setSMsg("设置读取失败：" + friendlyError(err), "err");
+      throw err;
+    }
+  }
+
+  async function saveSettings() {
+    const payload = {
+      print: {
+        copies: Number($("s_copies").value) || 1,
+        color_mode: $("s_color").value,
+        media_size: $("s_media").value,
+        duplex: $("s_duplex").value,
+      },
+      files: {
+        archive_enabled: $("s_archive").checked,
+        keep_days: Number($("s_keep").value) || 365,
+      },
+      monitor: {
+        enabled: $("s_mon_on").checked,
+        interval_minutes: Number($("s_mon_int").value) || 30,
+        low_threshold: Number($("s_mon_low").value) || 20,
+        critical_threshold: Number($("s_mon_crit").value) || 5,
+        forecast_days: Number($("s_mon_fc").value) || 0,
+      },
+      notify: { webhook_type: $("s_wh_type").value },
+    };
+    const url = $("s_wh_url").value.trim();
+    if (url) payload.notify.webhook_url = url;
+
+    $("s_save").disabled = true;
+    setSMsg("正在保存…", "");
+    try {
+      const data = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
+      state.settings = data.settings || null;
+      fillSettingsForm(data);
+      applyPrintDefaults(data);
+      setSMsg("已保存，打印默认值已同步到本页。", "ok");
+      toast("设置已保存", "ok");
+      loadBackups();
+    } catch (err) {
+      setSMsg("保存失败：" + friendlyError(err), "err");
+    } finally {
+      $("s_save").disabled = false;
+    }
+  }
+
+  async function resetSettings() {
+    if (!window.confirm("恢复出厂默认值？当前所有设置项都会被覆盖。")) return;
+    $("s_reset").disabled = true;
+    try {
+      const data = await api("/api/settings/reset", { method: "POST" });
+      state.settings = data.settings || null;
+      fillSettingsForm(data);
+      applyPrintDefaults(data);
+      setSMsg("已恢复默认设置。", "ok");
+      loadBackups();
+    } catch (err) {
+      setSMsg("恢复失败：" + friendlyError(err), "err");
+    } finally {
+      $("s_reset").disabled = false;
+    }
+  }
+
+  async function testNotify() {
+    const btn = $("s_test_notify");
+    btn.disabled = true;
+    setSMsg("正在发送测试通知…", "");
+    try {
+      const res = await api("/api/notify/test", { method: "POST" });
+      const parts = [];
+      if (res.webhook) parts.push("Webhook " + (res.webhook.ok ? "成功" : "失败：" + (res.webhook.detail || "")));
+      if (res.email) parts.push("邮件 " + (res.email.ok ? "成功" : "失败：" + (res.email.detail || "")));
+      if (!parts.length) parts.push("尚未配置任何通知渠道");
+      setSMsg(parts.join("；"), res.delivered ? "ok" : "err");
+    } catch (err) {
+      setSMsg("测试失败：" + friendlyError(err), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function loadBackups() {
+    try {
+      const stats = await api("/api/files/stats");
+      $("s_arc_count").textContent = String(stats.count || 0);
+      const mb = Number(stats.total_mb || 0);
+      $("s_arc_size").textContent = mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb + " MB";
+      $("s_arc_today").textContent = String(stats.today || 0);
+      $("s_arc_dir").value = stats.dir || "";
+      const list = await api("/api/files?limit=20");
+      renderBackups(list.items || []);
+    } catch (err) {
+      $("s_files").innerHTML = '<div class="backup-empty">备份列表读取失败：'
+        + escapeHtml(friendlyError(err)) + "</div>";
+    }
+  }
+
+  function renderBackups(items) {
+    if (!items.length) {
+      $("s_files").innerHTML = '<div class="backup-empty">还没有备份。提交一次打印后会自动归档到这里。</div>';
+      return;
+    }
+    $("s_files").innerHTML = items.map((it) => {
+      const size = it.size >= 1048576
+        ? (it.size / 1048576).toFixed(1) + " MB"
+        : Math.max(1, Math.round(it.size / 1024)) + " KB";
+      return '<div class="backup-item">'
+        + '<span class="name" title="' + escapeHtml(it.filename) + '">' + escapeHtml(it.filename) + "</span>"
+        + '<span class="size">' + size + "</span>"
+        + '<span class="size">' + escapeHtml(relativeTime(it.created_at)) + "</span>"
+        + '<span class="acts">'
+        + (it.exists
+          ? '<button class="link-btn" type="button" data-dl="' + it.id + '">下载</button>'
+          : '<span class="size">已清理</span>')
+        + '<button class="link-btn" type="button" data-del="' + it.id + '">删除</button>'
+        + "</span></div>";
+    }).join("");
+  }
+
+  async function downloadBackup(id) {
+    try {
+      const res = await fetch("/api/files/" + encodeURIComponent(id) + "/download", {
+        headers: state.apiKey ? { "X-API-Key": state.apiKey } : {},
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        let detail = "HTTP " + res.status;
+        try {
+          const data = JSON.parse(text);
+          if (data.error && data.error.message) detail = data.error.message;
+        } catch (_) { /* 非 JSON 直接忽略 */ }
+        throw new Error(detail);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "backup";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast("下载失败：" + err.message, "err");
+    }
+  }
+
+  async function deleteBackup(id) {
+    if (!window.confirm("删除这份备份？文件会从 NAS 上移除，无法恢复。")) return;
+    try {
+      await api("/api/files/" + encodeURIComponent(id), { method: "DELETE" });
+      toast("备份已删除", "ok");
+      loadBackups();
+    } catch (err) {
+      toast("删除失败：" + friendlyError(err), "err");
+    }
+  }
+
   function bind() {
     document.querySelectorAll(".tab").forEach((tab) => {
       tab.addEventListener("click", () => switchType(tab.getAttribute("data-type")));
@@ -1484,6 +1857,25 @@
       $("keyInput").value = state.apiKey || storedKey();
       setKeyMsg("");
       openModal("keyModal");
+    });
+
+    // ---- 设置面板 ----
+    $("settingsBtn").addEventListener("click", async () => {
+      setSMsg("");
+      openModal("settingsModal");
+      loadBackups();
+      try {
+        await loadSettings();
+      } catch (_) { /* 错误已显示在面板内 */ }
+    });
+    $("s_save").addEventListener("click", saveSettings);
+    $("s_reset").addEventListener("click", resetSettings);
+    $("s_test_notify").addEventListener("click", testNotify);
+    $("s_files").addEventListener("click", (e) => {
+      const dl = e.target.closest("[data-dl]");
+      if (dl) return downloadBackup(dl.getAttribute("data-dl"));
+      const del = e.target.closest("[data-del]");
+      if (del) deleteBackup(del.getAttribute("data-del"));
     });
     $("saveKey").addEventListener("click", async () => {
       const key = $("keyInput").value.trim();

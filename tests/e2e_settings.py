@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""设置中心与文件备份的端到端验证（单进程内起服务，避免后台进程被回收）。
+
+运行：python tests/e2e_settings.py
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = "8199"
+KEY = "testkey"
+DATA = os.path.join(ROOT, "data-e2e-settings")
+
+PASS = 0
+FAIL = 0
+
+
+def check(name, cond, extra=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  PASS  {name}")
+    else:
+        FAIL += 1
+        print(f"  FAIL  {name}  {extra}")
+
+
+def call(path, method="GET", body=None, raw=False):
+    url = f"http://127.0.0.1:{PORT}{path}"
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"X-API-Key": KEY, "Content-Type": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=60) as r:
+            payload = r.read()
+            return r.status, (payload if raw else json.loads(payload.decode()))
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode() or "{}")
+
+
+def main():
+    shutil.rmtree(DATA, ignore_errors=True)
+    env = dict(os.environ)
+    env.update({
+        "API_KEY": KEY,
+        "LISTEN_PORT": PORT,
+        "ALLOW_QUERY_KEY": "false",
+        "LOCAL_NETWORKS": "",
+        "PUBLIC_RATE_LIMIT_PER_MINUTE": "600",
+        "PUBLIC_RATE_LIMIT_BURST": "400",
+        "DATA_DIR": DATA,
+        "DRY_RUN": "true",
+        "INK_MONITOR_ENABLED": "false",
+        "PYTHONUNBUFFERED": "1",
+    })
+    for var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+        env.pop(var, None)
+
+    proc = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=1).read()
+                break
+            except Exception:
+                time.sleep(0.3)
+        else:
+            print("服务未启动")
+            print(proc.stdout.read()[:2000])
+            return 1
+
+        print("=== 默认设置 ===")
+        st, data = call("/api/settings")
+        s = data.get("settings", {})
+        check("GET /api/settings 返回 200", st == 200, st)
+        check("默认份数 1", s["print"]["copies"] == 1, s["print"])
+        check("默认彩色", s["print"]["color_mode"] == "color", s["print"])
+        check("默认 A4", s["print"]["media_size"] == "A4", s["print"])
+        check("默认单面", s["print"]["duplex"] == "none", s["print"])
+        check("备份默认开启且 365 天", s["files"]["archive_enabled"] and s["files"]["keep_days"] == 365,
+              s["files"])
+        check("Webhook 只回显掩码", "webhook_url" not in s["notify"], s["notify"])
+
+        print("=== 修改设置 ===")
+        st, data = call("/api/settings", "POST", {"print": {"copies": 2, "color_mode": "monochrome",
+                                                            "duplex": "long_edge"},
+                                                  "files": {"keep_days": 180},
+                                                  "monitor": {"low_threshold": 25, "critical_threshold": 8}})
+        check("POST /api/settings 返回 200", st == 200, st)
+        s = data["settings"]
+        check("份数已改 2", s["print"]["copies"] == 2, s["print"])
+        check("单双面已改长边", s["print"]["duplex"] == "long_edge", s["print"])
+        check("保留天数已改 180", s["files"]["keep_days"] == 180, s["files"])
+        check("低墨阈值已改 25", s["monitor"]["low_threshold"] == 25, s["monitor"])
+
+        print("=== 非法值被拒 ===")
+        st, err = call("/api/settings", "POST", {"print": {"copies": 0}})
+        check("份数 0 被拒（400）", st == 400, (st, err))
+        st, err = call("/api/settings", "POST", {"monitor": {"low_threshold": 10, "critical_threshold": 30}})
+        check("阈值倒挂被拒（400）", st == 400, (st, err))
+        st, err = call("/api/settings", "POST", {"print": {"color_mode": "rainbow"}})
+        check("非法颜色被拒（400）", st == 400, (st, err))
+
+        print("=== 默认值作用于打印请求 ===")
+        st, job = call("/api/print", "POST", {"type": "text", "content": "默认值测试", "encoding": "raw"})
+        check("提交打印 202", st == 202, (st, job))
+        jid = job.get("job_id")
+        st, detail = call(f"/api/jobs/{jid}")
+        params = detail.get("params") or {}
+        check("未传 copies 时用设置值 2", detail.get("copies") == 2, detail.get("copies"))
+        check("未传颜色时补 monochrome", params.get("color_mode") == "monochrome", params)
+        check("未传双面时补 long_edge", params.get("duplex") == "long_edge", params)
+        check("未传纸张时补 A4", params.get("media_size") == "A4", params)
+
+        print("=== 文件备份 ===")
+        st, files = call("/api/files?limit=10")
+        check("备份列表 200", st == 200, st)
+        check("提交后自动生成 1 份备份", files.get("total") == 1, files)
+        item = (files.get("items") or [{}])[0]
+        check("备份记录了任务号", item.get("job_id") == jid, item.get("job_id"))
+        check("备份文件实际存在", item.get("exists") is True, item)
+        check("备份有 sha256", len(item.get("sha256") or "") == 64, item.get("sha256"))
+
+        st, blob = call(f"/api/files/{item['id']}/download", raw=True)
+        check("下载备份 200", st == 200, st)
+        check("下载内容非空", isinstance(blob, bytes) and len(blob) > 0, len(blob) if isinstance(blob, bytes) else blob)
+
+        st, stats = call("/api/files/stats")
+        check("统计数量一致", stats.get("count") == 1, stats)
+        check("统计返回保留天数", stats.get("keep_days") == 180, stats)
+
+        print("=== 关闭备份后不再归档 ===")
+        call("/api/settings", "POST", {"files": {"archive_enabled": False}})
+        call("/api/print", "POST", {"type": "text", "content": "不备份", "encoding": "raw"})
+        st, files2 = call("/api/files?limit=10")
+        check("关闭备份后数量不变", files2.get("total") == 1, files2)
+        call("/api/settings", "POST", {"files": {"archive_enabled": True}})
+
+        print("=== 删除备份 ===")
+        st, _ = call(f"/api/files/{item['id']}", "DELETE")
+        check("删除返回 200", st == 200, st)
+        st, files3 = call("/api/files?limit=10")
+        check("删除后列表为空", files3.get("total") == 0, files3)
+        st, _ = call(f"/api/files/{item['id']}", "DELETE")
+        check("重复删除返回 404", st == 404, st)
+
+        print("=== 恢复默认 ===")
+        st, data = call("/api/settings/reset", "POST")
+        s = data["settings"]
+        check("恢复后份数 1", s["print"]["copies"] == 1, s["print"])
+        check("恢复后保留 365 天", s["files"]["keep_days"] == 365, s["files"])
+
+        print("=== 首页含设置入口 ===")
+        html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            f"http://127.0.0.1:{PORT}/", timeout=10).read().decode()
+        for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups"):
+            check(f"首页含 {kw}", kw in html)
+
+        print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
+        return 0 if FAIL == 0 else 1
+    finally:
+        proc.terminate()
+        try:
+            out = proc.communicate(timeout=10)[0]
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out = ""
+        shutil.rmtree(DATA, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

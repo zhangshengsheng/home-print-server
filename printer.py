@@ -18,6 +18,23 @@ import ipp
 import ledm
 from errors import ApiError, backend_timeout, internal_error, printer_unavailable, unsupported_option
 
+
+def ink_grade(percent: int | None) -> str | None:
+    """把百分比折算成档位。墨仓机型的液位本来就是分档传感，直接看百分比容易误判精度。"""
+    if percent is None:
+        return None
+    if percent <= 0:
+        return "empty"
+    if percent <= 10:
+        return "critical"
+    if percent <= 25:
+        return "low"
+    if percent <= 50:
+        return "medium"
+    if percent < 90:
+        return "high"
+    return "full"
+
 # 我们的参数 -> CUPS 选项名与取值映射
 OPTION_MAP = {
     "duplex": {
@@ -404,6 +421,12 @@ def get_device_status(printer: str = "", *, refresh: bool = False) -> dict:
             "printheads": consumables.get("printheads") or [],
             "source": consumables.get("source"),
             "min_percent": consumables.get("min_percent"),
+            "grade": ink_grade(consumables.get("min_percent")),
+            # 墨仓机型（inkTank）用分档液位传感：读数通常是 100/75/50/25/低 这类档位，
+            # 满箱时长时间停在 100% 属正常，不代表没有在消耗。
+            "coarse": bool(consumables.get("tanks")),
+            "note": ("墨仓机型液位为档位读数（满/较高/中/低/空），不是毫升数；"
+                     "满箱时会在 100% 停留较长时间") if consumables.get("tanks") else None,
         },
         "paper_status": paper_status,
         "device": ledm_data.get("device") or {"available": False},

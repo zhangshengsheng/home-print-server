@@ -51,6 +51,84 @@
             android:hint="homeprinter"
             android:importantForAutofill="no" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="打印默认值（保存到服务端，网页与 App 共用）"
+            android:textStyle="bold"
+            android:textSize="14sp"
+            android:textColor="#222222"
+            android:layout_marginTop="26dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="份数"
+            android:textSize="13sp"
+            android:textColor="#333333"
+            android:layout_marginTop="12dp" />
+        <EditText
+            android:id="@+id/et_copies"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:hint="1"
+            android:importantForAutofill="no" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="颜色"
+            android:textSize="13sp"
+            android:textColor="#333333"
+            android:layout_marginTop="10dp" />
+        <Spinner
+            android:id="@+id/sp_set_color"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:entries="@array/color_options" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="单双面"
+            android:textSize="13sp"
+            android:textColor="#333333"
+            android:layout_marginTop="10dp" />
+        <Spinner
+            android:id="@+id/sp_set_duplex"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:entries="@array/duplex_options" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="纸张"
+            android:textSize="13sp"
+            android:textColor="#333333"
+            android:layout_marginTop="10dp" />
+        <Spinner
+            android:id="@+id/sp_set_paper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:entries="@array/paper_options" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="文件备份保留天数"
+            android:textSize="13sp"
+            android:textColor="#333333"
+            android:layout_marginTop="12dp" />
+        <EditText
+            android:id="@+id/et_keep"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="number"
+            android:hint="365"
+            android:importantForAutofill="no" />
+
         <Button
             android:id="@+id/btn_save"
             android:layout_width="match_parent"

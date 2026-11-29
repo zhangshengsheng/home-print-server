@@ -82,6 +82,46 @@ public class PrintActivity extends Activity {
         });
 
         findViewById(R.id.btn_submit).setOnClickListener(v -> submit());
+        loadServerDefaults();
+    }
+
+    /**
+     * 从服务端设置页拉取打印默认值并预填表单。
+     * 服务端设置优先，但用户在手机上仍可临时改动；失败时静默保留本页默认。
+     */
+    private void loadServerDefaults() {
+        if (!api.getConfig().isConfigured()) return;
+        new Thread(() -> {
+            try {
+                JSONObject root = new JSONObject(api.request("/api/settings", "GET", null));
+                JSONObject print = root.optJSONObject("settings") == null
+                        ? null : root.getJSONObject("settings").optJSONObject("print");
+                if (print == null) return;
+                int copies = print.optInt("copies", 1);
+                String color = print.optString("color_mode", "");
+                String duplex = print.optString("duplex", "");
+                String paper = print.optString("media_size", "");
+                main.post(() -> {
+                    etCopies.setText(String.valueOf(copies));
+                    setSpinnerByValue(spColor, R.array.color_values, color);
+                    setSpinnerByValue(spDuplex, R.array.duplex_values, duplex);
+                    setSpinnerByValue(spPaper, R.array.paper_values, paper);
+                });
+            } catch (Exception ignored) {
+                // 读不到默认值不影响手动打印
+            }
+        }).start();
+    }
+
+    private void setSpinnerByValue(Spinner spinner, int arrayRes, String value) {
+        if (value == null) return;
+        String[] values = getResources().getStringArray(arrayRes);
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equalsIgnoreCase(value)) {
+                spinner.setSelection(i);
+                return;
+            }
+        }
     }
 
     @Override

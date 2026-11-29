@@ -27,6 +27,42 @@ from email.mime.text import MIMEText
 
 import config
 import ledm
+import settings
+
+
+def _s(section: str, key: str, fallback):
+    """设置页的值优先，环境变量兜底；设置文件损坏也不影响监控。"""
+    try:
+        return settings.get(section, key, fallback)
+    except Exception:
+        return fallback
+
+
+def _enabled() -> bool:
+    return bool(_s("monitor", "enabled", config.INK_MONITOR_ENABLED))
+
+
+def _interval() -> int:
+    try:
+        return max(5, int(_s("monitor", "interval_minutes", config.INK_POLL_MINUTES)))
+    except (TypeError, ValueError):
+        return max(5, int(config.INK_POLL_MINUTES))
+
+
+def _low() -> int:
+    return int(_s("monitor", "low_threshold", config.INK_LOW_THRESHOLD))
+
+
+def _critical() -> int:
+    return int(_s("monitor", "critical_threshold", config.INK_CRITICAL_THRESHOLD))
+
+
+def _forecast() -> int:
+    return int(_s("monitor", "forecast_days", config.INK_FORECAST_DAYS))
+
+
+def _sudden() -> int:
+    return int(_s("monitor", "sudden_drop", config.INK_SUDDEN_DROP))
 
 LABELS = ("C", "M", "Y", "K")
 LABEL_CN = {"C": "青色", "M": "品红", "Y": "黄色", "K": "黑色"}
@@ -249,12 +285,18 @@ def _http_post(url: str, payload: dict | None = None, data: bytes | None = None,
     return False, last
 
 
+def webhook_config() -> tuple[str, str]:
+    """当前生效的 Webhook 地址与渠道类型（设置页优先）。"""
+    url = str(_s("notify", "webhook_url", "") or config.NOTIFY_WEBHOOK_URL or "").strip()
+    kind = str(_s("notify", "webhook_type", "") or config.NOTIFY_WEBHOOK_TYPE or "generic").strip().lower()
+    return url, kind
+
+
 def send_webhook(title: str, text: str, level: str = "info") -> tuple[bool, str]:
     """按配置的渠道类型发送。未配置时返回 (False, '未配置')。"""
-    url = config.NOTIFY_WEBHOOK_URL
+    url, kind = webhook_config()
     if not url:
-        return False, "未配置 NOTIFY_WEBHOOK_URL"
-    kind = config.NOTIFY_WEBHOOK_TYPE
+        return False, "未配置 Webhook 地址（可在设置页填写）"
     try:
         if kind in ("wecom", "weixin"):
             return _http_post(url, {"msgtype": "text", "text": {"content": f"{title}\n{text}"}})
@@ -313,7 +355,7 @@ def notify(title: str, text: str, level: str = "info") -> dict:
     """多通道广播，返回各通道结果。"""
     results = {}
     ok_w, msg_w = send_webhook(title, text, level)
-    if config.NOTIFY_WEBHOOK_URL:
+    if webhook_config()[0]:
         results["webhook"] = {"ok": ok_w, "detail": msg_w}
     ok_e, msg_e = send_email(title, text)
     if config.NOTIFY_EMAIL_ENABLED:
@@ -432,13 +474,13 @@ class InkMonitor:
         result = {"at": at, "sampled": recorded, "available": bool(recorded), "error": err}
 
         if not recorded:
-            if (notify_enabled and config.INK_MONITOR_ENABLED
+            if (notify_enabled and _enabled()
                     and self._offline_streak == max(1, config.INK_OFFLINE_ALERT_AFTER)):
                 self._raise(None, "offline", None,
                             f"已连续 {self._offline_streak} 次无法读取打印机墨量：{err}")
             return result
 
-        if notify_enabled and config.INK_MONITOR_ENABLED:
+        if notify_enabled and _enabled():
             self.evaluate(recorded, previous=previous)
         return result
 
@@ -489,16 +531,16 @@ class InkMonitor:
 
     def status(self) -> dict:
         return {
-            "enabled": config.INK_MONITOR_ENABLED,
-            "interval_minutes": config.INK_POLL_MINUTES,
+            "enabled": _enabled(),
+            "interval_minutes": _interval(),
             "thresholds": {
-                "low": config.INK_LOW_THRESHOLD,
-                "critical": config.INK_CRITICAL_THRESHOLD,
-                "forecast_days": config.INK_FORECAST_DAYS,
-                "sudden_drop": config.INK_SUDDEN_DROP,
+                "low": _low(),
+                "critical": _critical(),
+                "forecast_days": _forecast(),
+                "sudden_drop": _sudden(),
             },
             "channels": {
-                "webhook": config.NOTIFY_WEBHOOK_TYPE if config.NOTIFY_WEBHOOK_URL else None,
+                "webhook": webhook_config()[1] if webhook_config()[0] else None,
                 "email": bool(config.NOTIFY_EMAIL_ENABLED and config.NOTIFY_EMAIL_HOST),
             },
             "last_poll_at": self.last_poll_at,
@@ -525,19 +567,19 @@ class InkMonitor:
             message = ""
             if percent <= 0:
                 level, message = "empty", f"{name} 墨水已耗尽，请立即加墨"
-            elif percent <= config.INK_CRITICAL_THRESHOLD:
-                level, message = "critical", f"{name} 余量 {percent}%，低于临界值 {config.INK_CRITICAL_THRESHOLD}%"
-            elif percent <= config.INK_LOW_THRESHOLD:
-                level, message = "low", f"{name} 余量 {percent}%，低于低墨阈值 {config.INK_LOW_THRESHOLD}%"
+            elif percent <= _critical():
+                level, message = "critical", f"{name} 余量 {percent}%，低于临界值 {_critical()}%"
+            elif percent <= _low():
+                level, message = "low", f"{name} 余量 {percent}%，低于低墨阈值 {_low()}%"
             else:
                 t = _trend(self.store.samples(label, 30))
-                if (config.INK_FORECAST_DAYS > 0 and t.get("days_left") is not None
-                        and t["days_left"] <= config.INK_FORECAST_DAYS):
+                if (_forecast() > 0 and t.get("days_left") is not None
+                        and t["days_left"] <= _forecast()):
                     level = "forecast"
                     message = (f"{name} 余量 {percent}%，按近期日耗 {t['rate_per_day']}%/天 推算"
                                f"约 {t['days_left']} 天后耗尽")
             # 骤降：与上一次读数比较；若当前已是更严重的级别，则不降级覆盖，只在文案里补充说明
-            if prev_pct is not None and prev_pct - percent >= config.INK_SUDDEN_DROP:
+            if prev_pct is not None and prev_pct - percent >= _sudden():
                 drop_note = (f"{name} 墨量在最近一次采样内骤降 {prev_pct - percent} 个百分点"
                              f"（{prev_pct}% → {percent}%）")
                 if level is None or SEVERITY["sudden_drop"] > SEVERITY.get(level, 0):
@@ -584,27 +626,27 @@ class InkMonitor:
 
     # ---- 后台线程 ----
     def start(self):
-        if not config.INK_MONITOR_ENABLED or self._thread:
+        if not _enabled() or self._thread:
             return
         if config.DRY_RUN:
             print("[INK] DRY_RUN 模式，跳过墨水监控", flush=True)
             return
         self._thread = threading.Thread(target=self._loop, name="ink-monitor", daemon=True)
         self._thread.start()
-        print(f"[INK] 墨水监控已启动：每 {config.INK_POLL_MINUTES} 分钟采样，"
-              f"低墨 {config.INK_LOW_THRESHOLD}% / 临界 {config.INK_CRITICAL_THRESHOLD}%", flush=True)
+        print(f"[INK] 墨水监控已启动：每 {_interval()} 分钟采样，"
+              f"低墨 {_low()}% / 临界 {_critical()}%", flush=True)
 
     def _loop(self):
         if config.INK_POLL_ON_START:
             time.sleep(3)  # 让 HTTP 服务先起来
         else:
-            time.sleep(config.INK_POLL_MINUTES * 60)
+            time.sleep(_interval() * 60)
         while not self._stop.is_set():
             try:
                 self.poll_once(notify_enabled=True)
             except Exception as exc:
                 print(f"[INK] 采样异常: {type(exc).__name__}: {exc}", flush=True)
-            self._wake.wait(config.INK_POLL_MINUTES * 60)
+            self._wake.wait(_interval() * 60)
             self._wake.clear()
 
     def stop(self):

@@ -8,6 +8,7 @@ env/
 
 # 运行时数据（任务库、上传、扫描、日志）
 data/
+data-e2e*/
 *.log
 *.sqlite
 *.sqlite-journal

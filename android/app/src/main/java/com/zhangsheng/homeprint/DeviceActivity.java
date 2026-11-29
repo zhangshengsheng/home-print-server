@@ -1,9 +1,14 @@
 package com.zhangsheng.homeprint;
 
 import android.app.Activity;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -35,12 +40,51 @@ public class DeviceActivity extends Activity {
             try {
                 JSONObject d = new JSONObject(api.request("/api/device/status", "GET", null));
                 String text = formatDevice(d);
-                main.post(() -> ((TextView) findViewById(R.id.tv_status)).setText(text));
+                CharSequence meta = renderMeta(d);
+                main.post(() -> {
+                    ((TextView) findViewById(R.id.tv_meta)).setText(meta);
+                    ((TextView) findViewById(R.id.tv_status)).setText(text);
+                });
             } catch (Exception e) {
                 main.post(() -> ((TextView) findViewById(R.id.tv_status))
                         .setText("获取失败：" + e.getMessage()));
             }
         }).start();
+    }
+
+    /** 型号 / 固件 / SN / 累计页数 / 卡纸：分段上色，重点信息一眼可辨。 */
+    private CharSequence renderMeta(JSONObject d) {
+        JSONObject dev = d.optJSONObject("device");
+        JSONObject usage = d.optJSONObject("usage");
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        if (dev != null) {
+            addMeta(sb, dev.optString("model", ""), 0xFF152033, true);
+            String fw = dev.optString("firmware", "");
+            if (!fw.isEmpty()) addMeta(sb, "固件 " + fw, 0xFF2563EB, false);
+            String sn = dev.optString("serial", "");
+            if (!sn.isEmpty()) addMeta(sb, "SN " + sn, 0xFF0F9F6E, false);
+        }
+        int total = usage == null ? -1 : usage.optInt("total_pages", -1);
+        if (total >= 0) addMeta(sb, "累计 " + total + " 页", 0xFF7C3AED, true);
+        int jam = usage == null ? 0 : usage.optInt("jam_events", 0);
+        if (jam > 0) addMeta(sb, "卡纸 " + jam + " 次", 0xFFB45309, true);
+        return sb;
+    }
+
+    private void addMeta(SpannableStringBuilder sb, String text, int color, boolean bold) {
+        if (text == null || text.trim().isEmpty()) return;
+        if (sb.length() > 0) {
+            int dotStart = sb.length();
+            sb.append(" · ");
+            sb.setSpan(new ForegroundColorSpan(0xFFCBD5E1), dotStart, sb.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        int start = sb.length();
+        sb.append(text);
+        sb.setSpan(new ForegroundColorSpan(color), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (bold) {
+            sb.setSpan(new StyleSpan(Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
     }
 
     private String formatDevice(JSONObject d) {
@@ -66,15 +110,15 @@ public class DeviceActivity extends Activity {
                 }
             }
             sb.append('\n');
+            if (ink.optBoolean("coarse", false)) {
+                sb.append("（墨仓机型为档位读数，满箱时长期显示 100%）\n");
+            }
         } else {
             sb.append("墨量：设备未上报\n");
         }
 
         JSONObject dev = d.optJSONObject("device");
         if (dev != null && dev.optBoolean("available", false)) {
-            appendLine(sb, "型号", dev.optString("model", ""));
-            appendLine(sb, "固件", dev.optString("firmware", ""));
-            appendLine(sb, "序列号", dev.optString("serial", ""));
             if ("Installed".equals(dev.optString("duplex_unit", ""))) {
                 sb.append("双面单元：已安装\n");
             }

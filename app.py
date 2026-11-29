@@ -21,10 +21,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+import archive
 import config
 import inkmonitor as ink
 import printer
 import security
+import settings
 from errors import (
     ApiError, conflicting_options, idempotency_conflict, internal_error,
     invalid_job_state, invalid_parameter, job_not_found, payload_too_large,
@@ -34,7 +36,27 @@ from store import JobStore, now_iso
 from worker import WorkerManager
 
 store = JobStore()
+archive.init_db()
 worker = WorkerManager(store)
+
+
+def with_print_defaults(params: dict) -> dict:
+    """用设置页的默认值补齐未指定的打印参数（空值表示沿用设备默认）。
+
+    默认值属于"建议值"：设备若探测为不支持，按 allow_fallback 降级尝试而不是拒绝整单，
+    避免用户改了默认纸张就把所有打印卡死。
+    """
+    injected = []
+    for key in ("color_mode", "media_size", "duplex"):
+        if not params.get(key):
+            value = settings.get("print", key, "")
+            if value:
+                params[key] = value
+                injected.append(key)
+    if injected:
+        params["allow_fallback"] = True
+        log("已套用打印默认值: " + ", ".join(injected))
+    return params
 limiter = security.RateLimiter(config.RATE_LIMIT_PER_MINUTE, config.RATE_LIMIT_BURST)
 public_limiter = security.RateLimiter(config.PUBLIC_RATE_LIMIT_PER_MINUTE,
                                       config.PUBLIC_RATE_LIMIT_BURST)
@@ -52,7 +74,7 @@ log = lambda msg: print(f"[API] {msg}", flush=True)
 INDEX_HTML = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>家庭远程打印 V1.3</title>
+<title>家庭远程打印 V1.6</title>
 <style>
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2329;margin:0;padding:24px}
@@ -83,7 +105,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
 th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
 .badge{display:inline-block;padding:2px 7px;border-radius:10px;background:#eef2ff;color:#3730a3}
 </style></head><body><div class="wrap">
-<h1>家庭远程打印 <span class="badge">V1.3</span></h1>
+<h1>家庭远程打印 <span class="badge">V1.6</span></h1>
 <div class="sub">任务异步执行 · 提交后请通过任务 ID 查询状态</div>
 <label>API Key</label><input id="key" type="password" placeholder="输入访问密钥">
 <div id="apkbox" style="background:#eff6ff;border:1px solid #dbeafe;border-radius:8px;padding:10px 12px;margin-top:12px;font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -342,6 +364,44 @@ class Handler(BaseHTTPRequestHandler):
                     "info",
                 )
                 return self._send(200, result)
+            # ---- 设置中心 ----
+            if method == "GET" and path == "/api/settings":
+                return self._send(200, settings.public())
+            if method == "POST" and path == "/api/settings":
+                try:
+                    settings.patch(self._body())
+                except ValueError as exc:
+                    raise invalid_parameter(str(exc))
+                log("设置已更新: " + json.dumps(settings.load(), ensure_ascii=False))
+                return self._send(200, settings.public())
+            if method == "POST" and path == "/api/settings/reset":
+                settings.reset()
+                log("设置已恢复出厂默认值")
+                return self._send(200, settings.public())
+            # ---- 打印文件备份 ----
+            if method == "GET" and path == "/api/files/stats":
+                return self._send(200, archive.stats(settings.get("files", "keep_days", 365)))
+            if method == "GET" and path == "/api/files":
+                return self._send(200, archive.list(
+                    limit=int((query.get("limit", ["50"])[0]) or 50),
+                    offset=int((query.get("offset", ["0"])[0]) or 0),
+                    keyword=(query.get("q", [""])[0] or "").strip(),
+                    job_id=(query.get("job_id", [""])[0] or "").strip(),
+                ))
+            m = re.fullmatch(r"/api/files/([0-9a-f]{6,32})/download", path)
+            if method == "GET" and m:
+                item = archive.get(m.group(1))
+                if not item or not item["exists"]:
+                    raise ApiError(404, "not_found", "备份文件不存在或已被清理")
+                stored = Path(item["stored_path"]).resolve()
+                if not stored.is_relative_to(config.BACKUPS_DIR.resolve()):
+                    raise ApiError(403, "forbidden", "非法路径")
+                return self._download(stored, item["filename"])
+            m = re.fullmatch(r"/api/files/([0-9a-f]{6,32})", path)
+            if method == "DELETE" and m:
+                if not archive.delete(m.group(1)):
+                    raise ApiError(404, "not_found", "备份文件不存在")
+                return self._send(200, {"deleted": True, "id": m.group(1)})
             if method == "GET" and path == "/api/usage":
                 try:
                     days = int(query.get("days", ["30"])[0])
@@ -397,7 +457,9 @@ class Handler(BaseHTTPRequestHandler):
         type_ = str(payload.get("type", "")).lower()
         if type_ not in ("text", "file", "raw"):
             raise invalid_parameter("type 只能是 text / file / raw")
-        copies = payload.get("copies", 1)
+        copies = payload.get("copies")
+        if copies is None:
+            copies = settings.get("print", "copies", 1)
         try:
             copies = int(copies)
         except (ValueError, TypeError):
@@ -428,8 +490,10 @@ class Handler(BaseHTTPRequestHandler):
                     "custom_height_mm", "document_title"):
             if key in payload:
                 params[key] = payload[key]
+        params = with_print_defaults(params)
         if type_ in ("text", "file"):
-            printer.build_lp_options(params, allow_fallback=bool(payload.get("allow_fallback", False)))
+            printer.build_lp_options(params, allow_fallback=bool(payload.get("allow_fallback", False))
+                                     or bool(params.get("allow_fallback")))
         return {"type": type_, "copies": copies, "params": params, "raw_socket": raw_socket}
 
     def _write_upload(self, data: bytes, filename: str, type_: str) -> Path:
@@ -518,6 +582,11 @@ class Handler(BaseHTTPRequestHandler):
             "callback_status": "pending" if payload.get("callback_url") else None,
         })
         log(f"任务 {job_id} 已登记 type={info['type']}")
+        archived = archive.save(path, filename=filename, job_id=job_id, file_type=info["type"],
+                                pages=info["params"].get("page_count"),
+                                printer=str(payload.get("printer") or config.PRINTER_NAME))
+        if archived:
+            log(f"任务 {job_id} 原件已备份 archive={archived['id']} ({archived['size']} bytes)")
         return self._job_response(store.get_job(job_id))
 
     def _submit_batch(self, query: dict) -> dict:
@@ -559,6 +628,7 @@ class Handler(BaseHTTPRequestHandler):
             merged.write_bytes(written[0].read_bytes())
         params = {k: payload[k] for k in payload if k in (
             "duplex", "media_size", "color_mode", "print_quality", "copies", "allow_fallback")}
+        params = with_print_defaults(params)
         self._validate_common({"type": "file", **params})
         params["page_count"] = self._page_count(merged)
         job_id = secrets.token_hex(8)
@@ -566,11 +636,15 @@ class Handler(BaseHTTPRequestHandler):
             "job_id": job_id, "type": "batch", "status": "queued", "status_source": "api",
             "printer": str(payload.get("printer") or config.PRINTER_NAME),
             "filename": merged.name, "file_path": str(merged), "file_size": merged.stat().st_size,
-            "copies": int(payload.get("copies", 1)), "params_json": params,
+            "copies": int(payload.get("copies") or settings.get("print", "copies", 1)),
+            "params_json": params,
             "client_reference": str(payload.get("client_reference", ""))[:200],
         })
         for p in written:
             p.unlink(missing_ok=True)
+        archive.save(merged, filename=f"批量合并_{job_id}.pdf", job_id=job_id, file_type="batch",
+                     pages=params.get("page_count"),
+                     printer=str(payload.get("printer") or config.PRINTER_NAME))
         return self._job_response(store.get_job(job_id))
 
     def _page_count(self, path: Path) -> int:
@@ -754,6 +828,7 @@ class Handler(BaseHTTPRequestHandler):
             "queue": store.count_status(),
             "storage_free_mb": round(free, 1),
             "scan_probe_at": _scan_capabilities.get("probed_at"),
+            "archive": archive.stats(settings.get("files", "keep_days", 365)),
         }
 
     def _ink_history(self, hours: int, label: str = "") -> dict:
