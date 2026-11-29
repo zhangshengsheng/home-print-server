@@ -158,6 +158,15 @@ def main():
         check("恢复后份数 1", s["print"]["copies"] == 1, s["print"])
         check("恢复后保留 365 天", s["files"]["keep_days"] == 365, s["files"])
 
+        print("=== 显式单面不被未知能力误拒（回归） ===")
+        st, job = call("/api/print", "POST", {"type": "text", "content": "单面回归",
+                                              "encoding": "raw", "duplex": "none"})
+        check("显式 duplex=none 提交成功", st == 202, (st, job))
+        if st == 202:
+            st, detail = call("/api/jobs/" + job["job_id"])
+            check("单面参数被保留", (detail.get("params") or {}).get("duplex") == "none",
+                  detail.get("params"))
+
         print("=== 首页含设置入口 ===")
         html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
             f"http://127.0.0.1:{PORT}/", timeout=10).read().decode()

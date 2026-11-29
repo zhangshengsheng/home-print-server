@@ -234,13 +234,23 @@ def build_lp_options(params: dict, *, allow_fallback: bool = False) -> tuple[lis
                 notes.append(f"{param}=printer_default（不覆盖设备默认）")
                 continue
             raise ApiError(400, "invalid_parameter", f"{param} 取值无效", {"value": str(value)})
-        if cap.get("supported") is False or cap.get("supported") is None:
+        # 单面（one-sided）是所有打印机的固有默认行为，队列没声明 sides 能力也照样能下发；
+        # 不能因为"未实测"就把用户明确选的单面判成不支持。
+        universal_default = param == "duplex" and value == "none"
+        supported = cap.get("supported")
+        if supported is False and not universal_default:
+            # 设备明确上报不支持：默认拒绝，调用方允许降级时尽力尝试
             if not allow_fallback:
                 raise unsupported_option(
                     f"当前打印队列不支持 {param}={value}",
                     {"option": param, "requested": value, "capability": cap},
                 )
-            notes.append(f"{param}={value} 未获能力确认，已按 allow_fallback 尝试")
+            notes.append(f"{param}={value} 设备未声明支持，已按 allow_fallback 尝试")
+        elif supported is None:
+            # supported=null 表示未实测，不等于"不支持"：尽力下发并在任务里如实记录
+            notes.append(f"{param}={value} 能力未实测，已尽力下发")
+        elif universal_default and supported is not True:
+            notes.append("duplex=none（单面为设备固有默认，直接下发）")
         opts += ["-o", f"{cups_key}={target}"]
         notes.append(f"{param}={value}")
     return opts, notes
