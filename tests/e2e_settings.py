@@ -212,6 +212,11 @@ def main():
                    "apkBadge", "APK_VERSION_KEY", "writeSeenApkCode", "setInterval(loadApk",
                    "srvCard", "loadServerInfo", "checkServerUpdate", "traceText", "已尝试"):
             check(f"首页含 {kw}", kw in html)
+        # 预览必须在页面内完成，不能新开标签页
+        for kw in ('id="previewModal"', "pvBody", "showPreview", "previewBackup", "closePreview",
+                   "在页面内预览"):
+            check(f"首页含 {kw}", kw in html)
+        check("预览不再 window.open 新标签", "window.open(state.previewUrl" not in html)
         # 参数值中文映射：none 应显示为单面
         check("单双面 none 显示为中文单面", 'none: "单面"' in html)
         check("颜色 color 显示为中文彩色", 'color: "彩色"' in html)

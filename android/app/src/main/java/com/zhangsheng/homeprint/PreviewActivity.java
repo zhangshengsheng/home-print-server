@@ -1,0 +1,277 @@
+package com.zhangsheng.homeprint;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.pdf.PdfRenderer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.text.method.ScrollingMovementMethod;
+import android.view.View;
+import android.widget.Button;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/**
+ * 页面内预览：PDF 用系统 PdfRenderer 逐页渲染成位图，图片直接解码，文本直接显示。
+ * 不走 Intent.ACTION_VIEW，因此不会跳到系统 PDF 阅读器或相册。
+ */
+public class PreviewActivity extends Activity {
+    public static final String EXTRA_URI = "preview_uri";
+    public static final String EXTRA_PATH = "preview_path";
+    public static final String EXTRA_NAME = "preview_name";
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private ZoomableImageView image;
+    private TextView tvName, tvPage, tvHint, tvText, tvClose;
+    private ProgressBar loading;
+    private View pageBar;
+    private Button btnPrev, btnNext;
+
+    private Uri uri;
+    private String path, name;
+    private ParcelFileDescriptor pfd;
+    private PdfRenderer renderer;
+    private int pageIndex = 0;
+    private int pageCount = 0;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        setContentView(R.layout.activity_preview);
+        // 预览是深色沉浸背景，状态栏跟着走，避免白底割裂
+        getWindow().setStatusBarColor(Color.parseColor("#0B1220"));
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        image = findViewById(R.id.pv_image);
+        tvName = findViewById(R.id.pv_name);
+        tvPage = findViewById(R.id.pv_page);
+        tvHint = findViewById(R.id.pv_hint);
+        tvText = findViewById(R.id.pv_text);
+        tvClose = findViewById(R.id.pv_close);
+        loading = findViewById(R.id.pv_loading);
+        pageBar = findViewById(R.id.pv_pagebar);
+        btnPrev = findViewById(R.id.pv_prev);
+        btnNext = findViewById(R.id.pv_next);
+
+        uri = getIntent().getParcelableExtra(EXTRA_URI);
+        path = getIntent().getStringExtra(EXTRA_PATH);
+        name = getIntent().getStringExtra(EXTRA_NAME);
+        if (name == null && path != null) name = new File(path).getName();
+        tvName.setText(name == null ? "预览" : name);
+
+        tvClose.setOnClickListener(v -> finish());
+        tvText.setMovementMethod(new ScrollingMovementMethod());
+        btnPrev.setOnClickListener(v -> renderPage(pageIndex - 1));
+        btnNext.setOnClickListener(v -> renderPage(pageIndex + 1));
+
+        load();
+    }
+
+    private void load() {
+        loading.setVisibility(View.VISIBLE);
+        new Thread(() -> {
+            try {
+                File local = ensureLocalFile();
+                String kind = kindOf(name != null ? name : local.getName(), uri == null ? "" : String.valueOf(getContentResolver().getType(uri)));
+                if ("image".equals(kind)) {
+                    Bitmap bmp = decodeImage(local);
+                    main.post(() -> showBitmap(bmp));
+                } else if ("pdf".equals(kind)) {
+                    openPdf(local);
+                } else if ("text".equals(kind)) {
+                    String text = readText(local);
+                    main.post(() -> {
+                        loading.setVisibility(View.GONE);
+                        tvText.setText(text);
+                        tvText.setVisibility(View.VISIBLE);
+                        image.setVisibility(View.GONE);
+                    });
+                } else {
+                    main.post(() -> showHint("这个格式（Word / Excel / PPT 等）暂不支持页面内预览。\n\n"
+                            + "可以先在电脑上转成 PDF 再打印，或直接提交打印。"));
+                }
+            } catch (Throwable t) {
+                main.post(() -> showHint("预览失败：" + t.getMessage()));
+            }
+        }).start();
+    }
+
+    private void showBitmap(Bitmap bmp) {
+        loading.setVisibility(View.GONE);
+        if (bmp == null) {
+            showHint("图片解码失败");
+            return;
+        }
+        image.setImageBitmap(bmp);
+    }
+
+    private void showHint(String text) {
+        loading.setVisibility(View.GONE);
+        pageBar.setVisibility(View.GONE);
+        image.setVisibility(View.GONE);
+        tvHint.setText(text);
+        tvHint.setVisibility(View.VISIBLE);
+    }
+
+    // ---------------- PDF ----------------
+
+    private void openPdf(File file) throws Exception {
+        pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        renderer = new PdfRenderer(pfd);
+        pageCount = renderer.getPageCount();
+        main.post(() -> {
+            loading.setVisibility(View.GONE);
+            pageBar.setVisibility(pageCount > 1 ? View.VISIBLE : View.GONE);
+            renderPage(0);
+        });
+    }
+
+    private void renderPage(int index) {
+        if (renderer == null || pageCount == 0) return;
+        pageIndex = Math.max(0, Math.min(index, pageCount - 1));
+        tvPage.setText((pageIndex + 1) + " / " + pageCount);
+        btnPrev.setEnabled(pageIndex > 0);
+        btnNext.setEnabled(pageIndex < pageCount - 1);
+        btnPrev.setAlpha(pageIndex > 0 ? 1f : 0.4f);
+        btnNext.setAlpha(pageIndex < pageCount - 1 ? 1f : 0.4f);
+        loading.setVisibility(View.VISIBLE);
+        final int target = pageIndex;
+        new Thread(() -> {
+            try {
+                Bitmap bmp;
+                synchronized (this) {
+                    PdfRenderer.Page page = renderer.openPage(target);
+                    // 2 倍宽渲染，放大后仍清晰；上限 1400px 控制内存
+                    int w = Math.min(1400, Math.max(720, page.getWidth() * 2));
+                    int h = Math.max(1, (int) ((float) w * page.getHeight() / page.getWidth()));
+                    bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    bmp.eraseColor(Color.WHITE);
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                    page.close();
+                }
+                final Bitmap out = bmp;
+                main.post(() -> {
+                    // 连点翻页时，晚到的旧页面直接丢弃
+                    if (target != pageIndex) return;
+                    image.clearBitmap();
+                    image.setImageBitmap(out);
+                    loading.setVisibility(View.GONE);
+                    tvHint.setVisibility(View.GONE);
+                    tvText.setVisibility(View.GONE);
+                    image.setVisibility(View.VISIBLE);
+                });
+            } catch (Throwable t) {
+                main.post(() -> {
+                    loading.setVisibility(View.GONE);
+                    tvHint.setText("这一页渲染失败：" + t.getMessage());
+                    tvHint.setVisibility(View.VISIBLE);
+                });
+            }
+        }).start();
+    }
+
+    // ---------------- 文件读取 ----------------
+
+    /** path 优先；content:// 先复制到 cache，PdfRenderer 需要可随机读的文件描述符。 */
+    private File ensureLocalFile() throws Exception {
+        if (path != null && new File(path).exists()) return new File(path);
+        if (uri == null) throw new IllegalStateException("没有可预览的文件");
+        File dir = new File(getCacheDir(), "preview");
+        if (!dir.exists()) dir.mkdirs();
+        String suffix = ".bin";
+        if (name != null && name.lastIndexOf('.') > 0) suffix = name.substring(name.lastIndexOf('.'));
+        File out = new File(dir, "p" + Math.abs(uri.toString().hashCode()) + suffix);
+        if (out.exists() && out.length() > 0) return out;
+        try (InputStream in = openStream(uri); OutputStream os = new FileOutputStream(out)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        }
+        return out;
+    }
+
+    private InputStream openStream(Uri u) throws Exception {
+        if ("file".equals(u.getScheme())) {
+            return new FileInputStream(new File(u.getPath()));
+        }
+        return getContentResolver().openInputStream(u);
+    }
+
+    private Bitmap decodeImage(File f) {
+        BitmapFactory.Options probe = new BitmapFactory.Options();
+        probe.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getAbsolutePath(), probe);
+        int sample = 1;
+        int maxSide = 2048;
+        while (probe.outWidth / (sample * 2) >= maxSide || probe.outHeight / (sample * 2) >= maxSide) {
+            sample *= 2;
+        }
+        BitmapFactory.Options opt = new BitmapFactory.Options();
+        opt.inSampleSize = sample;
+        return BitmapFactory.decodeFile(f.getAbsolutePath(), opt);
+    }
+
+    private String readText(File f) throws Exception {
+        try (InputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[32 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0 && bos.size() < 256 * 1024) {
+                bos.write(buf, 0, n);
+            }
+            String text = bos.toString("UTF-8");
+            return text.length() > 40000 ? text.substring(0, 40000) + "\n\n…（内容过长，仅显示前 4 万字）" : text;
+        }
+    }
+
+    static String kindOf(String name, String mime) {
+        String n = name == null ? "" : name.toLowerCase();
+        String m = mime == null ? "" : mime.toLowerCase();
+        if (n.endsWith(".pdf") || m.contains("pdf")) return "pdf";
+        if (m.startsWith("image/") || n.matches(".*\\.(png|jpe?g|gif|webp|bmp)$")) return "image";
+        if (m.startsWith("text/") || n.matches(".*\\.(txt|md|csv|log|json|xml|ini|conf)$")) return "text";
+        return "none";
+    }
+
+    /** 供其它页面直接跳转用。 */
+    public static Intent intentForPath(Activity from, String absolutePath, String displayName) {
+        Intent i = new Intent(from, PreviewActivity.class);
+        i.putExtra(EXTRA_PATH, absolutePath);
+        i.putExtra(EXTRA_NAME, displayName);
+        return i;
+    }
+
+    public static Intent intentForUri(Activity from, Uri uri, String displayName) {
+        Intent i = new Intent(from, PreviewActivity.class);
+        i.putExtra(EXTRA_URI, uri);
+        i.putExtra(EXTRA_NAME, displayName);
+        return i;
+    }
+
+    @Override
+    protected void onDestroy() {
+        // 与渲染线程互斥：避免渲染中把 renderer 关掉导致崩溃
+        synchronized (this) {
+            try {
+                if (renderer != null) renderer.close();
+                if (pfd != null) pfd.close();
+            } catch (Exception ignored) {
+            }
+            renderer = null;
+            pfd = null;
+        }
+        super.onDestroy();
+    }
+}

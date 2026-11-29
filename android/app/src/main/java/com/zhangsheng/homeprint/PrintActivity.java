@@ -91,6 +91,8 @@ public class PrintActivity extends Activity {
         });
 
         findViewById(R.id.btn_submit).setOnClickListener(v -> submit());
+        findViewById(R.id.btn_preview_file).setOnClickListener(v -> openFilePreview());
+        renderPicked();
         loadServerDefaults();
         // 从微信「转发 / 用其他应用打开」进来时，直接带入文件与打印类型
         if (savedInstanceState == null) {
@@ -202,6 +204,23 @@ public class PrintActivity extends Activity {
         } else {
             tvFile.setText("已选 " + pickedUris.size() + " 个文件（批量）");
         }
+        // 预览按钮：没选文件或格式不支持时禁用，避免点了没反应
+        boolean can = !pickedUris.isEmpty() && !"none".equals(
+                PreviewActivity.kindOf(displayName(pickedUris.get(0)),
+                        getContentResolver().getType(pickedUris.get(0))));
+        View btn = findViewById(R.id.btn_preview_file);
+        btn.setEnabled(can);
+        btn.setAlpha(can ? 1f : 0.45f);
+    }
+
+    /** 在 App 内预览待打印文件，不跳系统应用。 */
+    private void openFilePreview() {
+        if (pickedUris.isEmpty()) {
+            Toast.makeText(this, "请先选择文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Uri u = pickedUris.get(0);
+        startActivity(PreviewActivity.intentForUri(this, u, displayName(u)));
     }
 
     private void submit() {

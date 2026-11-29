@@ -1,8 +1,6 @@
 package com.zhangsheng.homeprint;
 
 import android.app.Activity;
-import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -72,7 +70,7 @@ public class BackupsActivity extends Activity {
         }).start();
     }
 
-    /** 下载备份到 App 私有目录，再用系统应用打开预览。 */
+    /** 下载到 App 私有目录后，在 App 内的预览页显示，不调系统应用。 */
     private void preview(JSONObject item) {
         String id = item.optString("id", "");
         String name = item.optString("filename", "backup.pdf");
@@ -88,7 +86,11 @@ public class BackupsActivity extends Activity {
                 File dest = new File(dir, safeName(id + "_" + name));
                 api.downloadToFile("/api/files/" + id + "/download", dest, null);
                 final File f = dest;
-                main.post(() -> openWith(f, name));
+                main.post(() -> {
+                    tvHint.setText("已在 App 内打开预览");
+                    startActivity(PreviewActivity.intentForPath(BackupsActivity.this,
+                            f.getAbsolutePath(), name));
+                });
             } catch (Exception e) {
                 main.post(() -> {
                     tvHint.setText("下载失败：" + e.getMessage());
@@ -96,19 +98,6 @@ public class BackupsActivity extends Activity {
                 });
             }
         }).start();
-    }
-
-    private void openWith(File file, String name) {
-        try {
-            Uri uri = ApkFileProvider.backupUri(file.getName());
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, guessMime(name));
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "打开预览：" + name));
-            tvHint.setText("已下载到 App 备份目录，可用系统应用打开预览");
-        } catch (Exception e) {
-            tvHint.setText("无法打开预览：" + e.getMessage());
-        }
     }
 
     private void deleteBackup(JSONObject item) {
@@ -126,14 +115,6 @@ public class BackupsActivity extends Activity {
                         Toast.LENGTH_LONG).show());
             }
         }).start();
-    }
-
-    private static String guessMime(String name) {
-        String n = name.toLowerCase();
-        if (n.endsWith(".pdf")) return "application/pdf";
-        if (n.endsWith(".png")) return "image/png";
-        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
-        return "*/*";
     }
 
     private static String safeName(String name) {

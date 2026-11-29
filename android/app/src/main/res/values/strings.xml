@@ -45,6 +45,10 @@
     <string name="update_title">版本更新</string>
     <string name="install_now">安装更新</string>
     <string name="back">返回</string>
+    <string name="close">关闭</string>
+    <string name="preview_prev">上一页</string>
+    <string name="preview_next">下一页</string>
+    <string name="preview_file">预览文件</string>
     <string name="app_subtitle">远程打印 · 设备状态 · 文件备份</string>
     <string name="quick_actions">快捷操作</string>
     <string name="more">更多</string>

@@ -157,6 +157,16 @@
   .file-info b{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
   .preview-row{margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .preview-row .btn{padding:7px 12px;font-size:12px}
+  /* 页面内预览：PDF 用 iframe 原生渲染，图片用 img，都不新开标签页 */
+  .preview-modal{width:min(1080px,94vw);max-width:min(1080px,94vw);height:min(86vh,920px);max-height:86vh;display:flex;flex-direction:column;padding:18px}
+  .preview-modal .modal-head{margin-bottom:12px;flex:none}
+  .preview-modal .modal-head h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:70vw}
+  .preview-body{flex:1;min-height:0;border-radius:14px;overflow:auto;background:#0f172a;display:flex;align-items:center;justify-content:center;position:relative}
+  .preview-body iframe{width:100%;height:100%;border:0;background:#fff;border-radius:14px}
+  .preview-body img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+  .preview-body pre{margin:0;padding:18px;color:#dbe6f5;font-size:12px;line-height:1.7;white-space:pre-wrap;word-break:break-word;width:100%;height:100%;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .preview-tip{flex:none;margin-top:10px;font-size:11px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .preview-hint{color:#dbe6f5;font-size:12.5px;line-height:1.8;padding:24px;text-align:center;max-width:420px}
   .options{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
   .options-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
   .options-head h4{font-size:13px;margin:0;color:#3c4a5e}
@@ -462,7 +472,7 @@
             <button id="previewBtn" class="btn btn-ghost" type="button">
               <svg class="icon"><use href="#i-file"/></svg>打印预览
             </button>
-            <span class="muted" style="font-size:11px">在新标签打开，可先用浏览器分页/缩放确认内容</span>
+            <span class="muted" style="font-size:11px">在页面内预览，不会跳转到新标签</span>
           </div>
         </div>
 
@@ -616,6 +626,25 @@
   </div>
 </div>
 
+<div id="previewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pvTitle">
+  <div class="modal preview-modal">
+    <div class="modal-head">
+      <div style="min-width:0">
+        <h3 id="pvTitle">预览</h3>
+        <p id="pvSub">内容在页面内渲染，不会打开新标签或外部应用</p>
+      </div>
+      <button class="icon-btn" type="button" data-close="previewModal" aria-label="关闭">
+        <svg class="icon"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div id="pvBody" class="preview-body"></div>
+    <div class="preview-tip">
+      <span id="pvTip"></span>
+      <span>关闭后预览缓存自动释放</span>
+    </div>
+  </div>
+</div>
+
 <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <div class="modal modal-wide">
     <div class="modal-head">
@@ -721,6 +750,10 @@
     settings: null,
     polling: null,
     verifying: false,
+    backups: [],
+    previewUrl: null,
+    pvUrl: null,
+    pvRevoke: null,
   };
 
   const STATUS = {
@@ -942,6 +975,12 @@
     if (!document.querySelector(".modal-backdrop:not(.hidden)")) {
       document.body.style.overflow = "";
     }
+  }
+
+  /** 统一的关闭入口：预览弹窗要先释放 blob，避免内存一直占着。 */
+  function closeAny(id) {
+    if (id === "previewModal") return closePreview();
+    return closeModal(id);
   }
 
   async function api(path, options) {
@@ -1621,6 +1660,7 @@
     state.file = file || null;
     const info = $("fileInfo");
     const previewRow = $("previewRow");
+    if (!$("previewModal").classList.contains("hidden")) closePreview();
     if (state.previewUrl) { URL.revokeObjectURL(state.previewUrl); state.previewUrl = null; }
     if (!file) {
       info.classList.add("hidden");
@@ -1634,16 +1674,104 @@
     info.innerHTML = '<svg class="icon"><use href="#i-file"/></svg><b>' +
       escapeHtml(file.name) + '</b><span class="muted">' + size + '</span>';
     info.classList.remove("hidden");
-    // PDF/图片可用浏览器原生打开预览；Office 等格式浏览器无法渲染，隐藏入口
-    const name = file.name.toLowerCase();
+    // PDF / 图片 / 纯文本可在页面内预览；Office 等格式浏览器无法渲染，隐藏入口
     state.previewUrl = URL.createObjectURL(file);
-    const canPreview = name.endsWith(".pdf") || file.type.startsWith("image/");
-    previewRow.classList.toggle("hidden", !canPreview);
+    previewRow.classList.toggle("hidden", !canPreview(file.name, file.type));
+  }
+
+  // ---- 页面内预览：一律在弹窗里渲染，不 window.open、不跳外部应用 ----
+  function previewKind(name, mime) {
+    const n = (name || "").toLowerCase();
+    const m = (mime || "").toLowerCase();
+    if (n.endsWith(".pdf") || m === "application/pdf") return "pdf";
+    if (m.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)$/.test(n)) return "image";
+    if (m.startsWith("text/") || /\.(txt|md|csv|log|json|xml|ini|conf)$/.test(n)) return "text";
+    return "none";
+  }
+
+  function canPreview(name, mime) {
+    return previewKind(name, mime) !== "none";
+  }
+
+  function closePreview() {
+    const body = $("pvBody");
+    if (body) body.innerHTML = "";
+    if (state.pvRevoke) {
+      URL.revokeObjectURL(state.pvRevoke);
+      state.pvRevoke = null;
+    }
+    state.pvUrl = null;
+    closeModal("previewModal");
+  }
+
+  /** src 为 blob URL；revoke 传该 URL 表示关闭时释放，传 null 表示由调用方管理。 */
+  function showPreview(src, name, kind, revoke, tip) {
+    if (state.pvRevoke && state.pvRevoke !== revoke) URL.revokeObjectURL(state.pvRevoke);
+    state.pvRevoke = revoke || null;
+    state.pvUrl = src;
+    $("pvTitle").textContent = name || "预览";
+    $("pvSub").textContent = kind === "pdf" ? "PDF 由浏览器内置阅读器渲染，可在框内翻页、缩放"
+      : kind === "image" ? "图片按比例适配窗口显示"
+      : "内容在页面内显示";
+    $("pvTip").textContent = tip || "";
+    const body = $("pvBody");
+    body.innerHTML = "";
+    if (kind === "image") {
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = name || "预览";
+      body.appendChild(img);
+    } else if (kind === "pdf") {
+      const frame = document.createElement("iframe");
+      frame.src = src;
+      frame.title = name || "PDF 预览";
+      body.appendChild(frame);
+      if (!tip) $("pvTip").textContent = "若框内空白，说明当前浏览器不支持内嵌 PDF（如 iOS Safari），可点「下载」保存后查看";
+    } else if (kind === "text") {
+      const pre = document.createElement("pre");
+      pre.textContent = "读取中…";
+      body.appendChild(pre);
+      fetch(src).then((r) => r.text()).then((t) => {
+        pre.textContent = t.length > 200000 ? t.slice(0, 200000) + "\n\n…（内容过长，仅显示前 200 KB）" : t;
+      }).catch(() => {
+        pre.textContent = "无法读取文本内容";
+      });
+    } else {
+      body.innerHTML = '<div class="preview-hint">这个格式（Word / Excel / PPT 等）浏览器无法直接渲染。'
+        + '<br>可以下载后用本地软件打开，或转换成 PDF 再上传预览。</div>';
+    }
+    openModal("previewModal");
   }
 
   function openPreview() {
-    if (!state.previewUrl) return;
-    window.open(state.previewUrl, "_blank", "noopener");
+    const file = state.file;
+    if (!file) return;
+    const kind = previewKind(file.name, file.type);
+    if (kind === "none") {
+      toast("该格式暂不支持页面内预览", "err");
+      return;
+    }
+    if (!state.previewUrl) state.previewUrl = URL.createObjectURL(file);
+    showPreview(state.previewUrl, file.name, kind, null, "预览的是本机文件，尚未上传");
+  }
+
+  async function previewBackup(id, name) {
+    const kind = previewKind(name, "");
+    if (kind === "none") {
+      toast("该格式暂不支持页面内预览，可直接下载", "err");
+      return;
+    }
+    try {
+      const res = await fetch("/api/files/" + encodeURIComponent(id) + "/download", {
+        headers: state.apiKey ? { "X-API-Key": state.apiKey } : {},
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      showPreview(url, name, kind, url, "来自 NAS 备份，关闭后释放缓存");
+    } catch (err) {
+      toast("预览失败：" + err.message, "err");
+    }
   }
 
   function fileToBase64(file) {
@@ -1934,6 +2062,7 @@
   }
 
   function renderBackups(items) {
+    state.backups = items;
     if (!items.length) {
       $("s_files").innerHTML = '<div class="backup-empty">还没有备份。提交一次打印后会自动归档到这里。</div>';
       return;
@@ -1942,11 +2071,14 @@
       const size = it.size >= 1048576
         ? (it.size / 1048576).toFixed(1) + " MB"
         : Math.max(1, Math.round(it.size / 1024)) + " KB";
+      const pv = it.exists && canPreview(it.filename, "")
+        ? '<button class="link-btn" type="button" data-pv="' + it.id + '">预览</button>'
+        : "";
       return '<div class="backup-item">'
         + '<span class="name" title="' + escapeHtml(it.filename) + '">' + escapeHtml(it.filename) + "</span>"
         + '<span class="size">' + size + "</span>"
         + '<span class="size">' + escapeHtml(relativeTime(it.created_at)) + "</span>"
-        + '<span class="acts">'
+        + '<span class="acts">' + pv
         + (it.exists
           ? '<button class="link-btn" type="button" data-dl="' + it.id + '">下载</button>'
           : '<span class="size">已清理</span>')
@@ -2081,6 +2213,12 @@
     $("s_reset").addEventListener("click", resetSettings);
     $("s_test_notify").addEventListener("click", testNotify);
     $("s_files").addEventListener("click", (e) => {
+      const pv = e.target.closest("[data-pv]");
+      if (pv) {
+        const id = pv.getAttribute("data-pv");
+        const item = (state.backups || []).find((x) => String(x.id) === String(id)) || {};
+        return previewBackup(id, item.filename || "备份文件");
+      }
       const dl = e.target.closest("[data-dl]");
       if (dl) return downloadBackup(dl.getAttribute("data-dl"));
       const del = e.target.closest("[data-del]");
@@ -2115,16 +2253,16 @@
     });
 
     document.querySelectorAll("[data-close]").forEach((btn) => {
-      btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close")));
+      btn.addEventListener("click", () => closeAny(btn.getAttribute("data-close")));
     });
     document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
       backdrop.addEventListener("click", (e) => {
-        if (e.target === backdrop) closeModal(backdrop.id);
+        if (e.target === backdrop) closeAny(backdrop.id);
       });
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((el) => closeModal(el.id));
+        document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((el) => closeAny(el.id));
       }
     });
   }

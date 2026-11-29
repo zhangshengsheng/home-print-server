@@ -53,6 +53,11 @@
         </activity>
         <activity android:name=".JobsActivity" android:exported="false" />
         <activity android:name=".BackupsActivity" android:exported="false" />
+        <!-- 内部预览页：PDF 用系统 PdfRenderer 自绘，图片直接解码，不调外部应用 -->
+        <activity
+            android:name=".PreviewActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
         <activity android:name=".DeviceActivity" android:exported="false" />
         <activity android:name=".UpdateActivity" android:exported="false" />
 
