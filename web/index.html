@@ -185,6 +185,8 @@
   .apk-card strong{display:block;font-size:12.5px}
   .apk-card span{display:block;font-size:10.5px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .apk-card .btn{padding:8px 12px;font-size:12px;flex:none}
+  .apk-card.has-update{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .apk-badge{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:99px;background:var(--accent);color:#fff;font-size:10px;font-style:normal;font-weight:650;vertical-align:middle;letter-spacing:.02em}
   .jobs-list{display:flex;flex-direction:column;max-height:600px;overflow:auto;margin:0 -8px;padding:0 8px}
   .jobs-list::-webkit-scrollbar{width:8px}
   .jobs-list::-webkit-scrollbar-thumb{background:#dbe3ee;border-radius:99px}
@@ -536,7 +538,7 @@
         <div id="apkCard" class="card apk-card hidden" aria-label="Android 客户端">
           <div class="apk-icon"><svg class="icon"><use href="#i-phone"/></svg></div>
           <div>
-            <strong>Android 客户端</strong>
+            <strong>Android 客户端 <em id="apkBadge" class="apk-badge hidden">有新版本</em></strong>
             <span id="apkVer">检测中…</span>
           </div>
           <button id="apkBtn" class="btn btn-ghost" type="button">下载</button>
@@ -1338,6 +1340,23 @@
     }
   }
 
+  // 网页端 APK 版本提示：记录本机「已处理」的 versionCode，
+  // 服务端内置版本变大时显示角标并提示，直到用户点「下载」才清除。
+  const APK_VERSION_KEY = "hps.apk.version_code";
+  let apkNotifiedCode = null;
+
+  function readSeenApkCode() {
+    try {
+      const raw = localStorage.getItem(APK_VERSION_KEY);
+      const n = raw == null ? null : parseInt(raw, 10);
+      return Number.isFinite(n) ? n : null;
+    } catch (_) { return null; }
+  }
+
+  function writeSeenApkCode(code) {
+    try { localStorage.setItem(APK_VERSION_KEY, String(code)); } catch (_) { /* 隐私模式忽略 */ }
+  }
+
   async function loadApk() {
     const card = $("apkCard");
     try {
@@ -1346,9 +1365,28 @@
         card.classList.add("hidden");
         return;
       }
+      const code = Number(data.version_code) || 0;
+      const seen = readSeenApkCode();
       $("apkVer").textContent = "v" + (data.version_name || "—") +
         " · " + Math.max(1, Math.round((data.size || 0) / 1024)) + " KB";
       card.classList.remove("hidden");
+      state.apkCode = code;
+
+      // 首次访问只记录基线，不误报「有新版本」
+      if (seen === null) {
+        writeSeenApkCode(code);
+        $("apkBadge").classList.add("hidden");
+        card.classList.remove("has-update");
+        return;
+      }
+      const pending = code > seen;
+      $("apkBadge").classList.toggle("hidden", !pending);
+      card.classList.toggle("has-update", pending);
+      if (pending && apkNotifiedCode !== code) {
+        apkNotifiedCode = code;
+        toast("检测到新版本 v" + (data.version_name || "?") + "，点「下载」获取最新 APK", "ok");
+      }
+      if (!pending) apkNotifiedCode = null;
     } catch (_) {
       card.classList.add("hidden");
     }
@@ -1382,6 +1420,10 @@
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      // 下载后清除「有新版本」提示，避免角标一直挂着
+      if (state.apkCode != null) writeSeenApkCode(state.apkCode);
+      $("apkBadge").classList.add("hidden");
+      $("apkCard").classList.remove("has-update");
       toast("APK 已开始下载", "ok");
     } catch (err) {
       toast("APK 下载失败：" + err.message, "err");
@@ -1987,6 +2029,8 @@
   bind();
   switchType(state.type);
   boot();
+  // 每 5 分钟复查一次内置 APK 版本：镜像更新后无需手动刷新网页也能收到提示
+  setInterval(loadApk, 5 * 60 * 1000);
 })();
 </script>
 </body>

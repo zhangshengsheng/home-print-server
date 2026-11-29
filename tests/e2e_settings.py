@@ -188,7 +188,8 @@ def main():
         html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
             f"http://127.0.0.1:{PORT}/", timeout=10).read().decode()
         for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups",
-                   "pagerange", "previewBtn", "previewRow", "PARAM_VALUES", "formatParamValue"):
+                   "pagerange", "previewBtn", "previewRow", "PARAM_VALUES", "formatParamValue",
+                   "apkBadge", "APK_VERSION_KEY", "writeSeenApkCode", "setInterval(loadApk"):
             check(f"首页含 {kw}", kw in html)
         # 参数值中文映射：none 应显示为单面
         check("单双面 none 显示为中文单面", 'none: "单面"' in html)

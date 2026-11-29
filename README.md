@@ -485,11 +485,21 @@ curl -H 'X-API-Key: 你的密钥' \
   -o 家庭打印.apk 'http://NAS的IP:28090/api/app/download'
 ```
 
-Web 管理页（`/?key=你的密钥`）顶部也有「下载 APK」按钮。
+Web 首页直接访问 `http://NAS的IP:28090`（公网访问时在页面里填 API 密钥），侧栏「Android 客户端」卡片会显示当前内置版本并提供下载。当服务端换上更新版本的 APK 时，卡片会亮起「有新版本」角标并弹提示，网页每 5 分钟自动复查一次，点「下载」后角标消失。注意：卡片读的是**镜像内置**的 `apk/manifest.json`，所以 NAS 上必须先 `docker compose pull && docker compose up -d --force-recreate` 版本号才会变，光刷新浏览器或清缓存没有用。
 
 **App 内功能**：服务器设置与连接测试、文字/文件/批量/原始字节四种打印、双面/颜色/纸张参数、任务列表与详情、取消任务、设备状态/墨量/用量/队列，以及启动时的版本检测与一键更新安装。
 
-**发新版本**：递增 `android/app/build.gradle` 的 `versionCode`，在 `apk/CHANGELOG.md` 加对应版本说明，然后正常提交推送；等 APK 与镜像都构建完，NAS 上 `docker compose pull && docker compose up -d`，老版 App 打开即会提示更新。
+**发新版本（完整流程）**：
+
+1. 改 `android/app/build.gradle`：`versionCode` +1、`versionName` 递增；若同时改了 Web / 服务端代码，把 `config.py` 的 `VERSION` 也 +1。
+2. 在 `apk/CHANGELOG.md` 顶部加对应版本的更新说明（CI 会自动写进 `apk/manifest.json` 的 `changelog`，App 弹窗时展示）。
+3. `git add -A && git commit -m "说明" && git push origin main`。
+4. 等 Actions 两条任务都变绿：「构建 Android APK」→ 自动写回 `apk/home-print.apk` 与 `apk/manifest.json`（产生新 commit）→ 自动派发「构建并推送打印服务镜像」**二次构建**。**必须等二次构建完成**，此时 `latest` 才真正含新 APK。
+5. NAS 上 `docker compose pull && docker compose up -d --force-recreate`，用 `docker logs home-print-server | grep 版本` 确认新版本号。
+6. 刷新 Web 首页，「Android 客户端」卡片显示新版本；老版 App 打开会自动提示一键更新。
+7. 若维护了 GitHub Release：删掉旧 APK 附件再重新上传 `apk/home-print.apk`。每次构建 zip 时间戳不同、字节会变，不同步的话 Release 下载包与服务端内置包 SHA-256 对不上。
+
+只改 Web / 服务端而不动 App 时，跳过第 1、2 步的版本号与 CHANGELOG，其余相同；这种提交不会触发 APK 构建，只有一次镜像构建。
 
 **手机配置**：App 里填服务地址（如 `http://192.0.2.10:28090` 或公网地址）和 API 密钥，与 `docker-compose.yml` 一致。手机和 NAS 需网络互通。
 
@@ -512,7 +522,7 @@ A：检查 `PRINTER_URI` 是否可达；把 `PRINTER_URI` 改为 `socket://192.0
 A：这是设计行为——未实测的能力不会对外宣称支持。在 NAS 上实际打印一次后，能力探测结果会更新。
 
 **Q：想更新代码**
-A：修改后 `git add . && git commit -m "说明" && git push`，等待 Actions 构建完成，NAS 上执行 `docker compose pull && docker compose up -d`。
+A：修改后 `git add . && git commit -m "说明" && git push`，等待 Actions 构建完成，NAS 上执行 `docker compose pull && docker compose up -d --force-recreate`（`--force-recreate` 不能省，否则容器可能仍跑旧镜像）。若网页上 APK 版本号没变，几乎都是这一步没执行或容器没重建。
 
 ## 许可
 
