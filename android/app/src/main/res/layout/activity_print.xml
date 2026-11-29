@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/print_type"
+            android:textSize="14sp"
+            android:textColor="#333333" />
+        <Spinner
+            android:id="@+id/sp_type"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:entries="@array/print_types" />
+
+        <!-- 文字打印输入 -->
+        <EditText
+            android:id="@+id/et_text"
+            android:layout_width="match_parent"
+            android:layout_height="120dp"
+            android:hint="@string/text_content"
+            android:gravity="top"
+            android:inputType="textMultiLine"
+            android:background="#F5F5F5"
+            android:padding="12dp"
+            android:layout_marginTop="12dp" />
+
+        <!-- 文件选择区 -->
+        <LinearLayout
+            android:id="@+id/file_area"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/btn_pick_file"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/select_file" />
+
+            <TextView
+                android:id="@+id/tv_file"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="未选择"
+                android:textSize="13sp"
+                android:textColor="#555555"
+                android:layout_marginStart="12dp"
+                android:maxLines="2" />
+        </LinearLayout>
+
+        <!-- 原始字节输入 -->
+        <EditText
+            android:id="@+id/et_raw"
+            android:layout_width="match_parent"
+            android:layout_height="80dp"
+            android:hint="十六进制或 base64（如 1B401B6101）"
+            android:gravity="top"
+            android:inputType="textMultiLine"
+            android:background="#F5F5F5"
+            android:padding="12dp"
+            android:layout_marginTop="12dp"
+            android:visibility="gone" />
+
+        <!-- 参数区 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="20dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/copies"
+                android:textSize="14sp"
+                android:layout_gravity="center_vertical" />
+            <EditText
+                android:id="@+id/et_copies"
+                android:layout_width="70dp"
+                android:layout_height="wrap_content"
+                android:text="1"
+                android:inputType="number"
+                android:layout_marginStart="8dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/duplex"
+                android:textSize="14sp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginStart="16dp" />
+            <Spinner
+                android:id="@+id/sp_duplex"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:entries="@array/duplex_options" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/color_mode"
+                android:textSize="14sp"
+                android:layout_gravity="center_vertical" />
+            <Spinner
+                android:id="@+id/sp_color"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:entries="@array/color_options" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="纸张"
+                android:textSize="14sp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginStart="16dp" />
+            <Spinner
+                android:id="@+id/sp_paper"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:entries="@array/paper_options" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/cb_fallback"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="不支持的参数自动回退（allow_fallback）"
+            android:layout_marginTop="8dp" />
+
+        <Button
+            android:id="@+id/btn_submit"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/submit"
+            android:layout_marginTop="20dp"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/tv_result"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="#444444"
+            android:layout_marginTop="16dp" />
+
+    </LinearLayout>
+</ScrollView>

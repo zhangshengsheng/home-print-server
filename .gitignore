@@ -25,3 +25,11 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Android 构建产物
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+android/captures/
+android/.idea/

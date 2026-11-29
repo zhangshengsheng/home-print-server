@@ -1,0 +1,136 @@
+package com.zhangsheng.homeprint;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * HTTP 客户端：纯 HttpURLConnection，无第三方依赖。
+ * 所有请求带 X-API-Key；POST/PUT 用 JSON；错误解析统一错误码。
+ */
+public class ApiClient {
+    private final Config config;
+    private final ExecutorService pool = Executors.newCachedThreadPool();
+
+    public ApiClient(android.content.Context context) {
+        this.config = new Config(context);
+    }
+
+    public Config getConfig() {
+        return config;
+    }
+
+    /** 同步请求（应在子线程调用） */
+    public String request(String path, String method, JSONObject body) throws Exception {
+        if (!config.isConfigured()) {
+            throw new IllegalStateException("请先在设置中填写服务地址与密钥");
+        }
+        String urlStr = config.getUrl() + path;
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(120000);
+        conn.setRequestProperty("X-API-Key", config.getKey());
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        conn.setDoInput(true);
+
+        byte[] payload = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
+        if (payload != null) {
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+                os.flush();
+            }
+        }
+
+        int code;
+        String response;
+        try {
+            code = conn.getResponseCode();
+            InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            response = is == null ? "" : readAll(is);
+        } finally {
+            conn.disconnect();
+        }
+
+        if (code >= 400) {
+            try {
+                JSONObject err = new JSONObject(response).optJSONObject("error");
+                if (err != null) {
+                    String c = err.optString("code", "");
+                    String m = err.optString("message", "");
+                    throw new ApiException(code, c, m);
+                }
+            } catch (org.json.JSONException ignored) {
+            }
+            throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(response, 200));
+        }
+        return response;
+    }
+
+    /** 异步请求：返回 Future，调用方用 Handler 切回 UI 线程 */
+    public Future<String> requestAsync(final String path, final String method, final JSONObject body) {
+        return pool.submit(new Callable<String>() {
+            @Override
+            public String call() throws Exception {
+                return request(path, method, body);
+            }
+        });
+    }
+
+    public void shutdown() {
+        pool.shutdownNow();
+    }
+
+    private static String readAll(InputStream is) throws Exception {
+        BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line).append('\n');
+        br.close();
+        return sb.toString();
+    }
+
+    private static String safe(String s, int max) {
+        if (s == null) return "";
+        return s.length() > max ? s.substring(0, max) : s;
+    }
+
+    public static class ApiException extends Exception {
+        public final int httpCode;
+        public final String errorCode;
+
+        public ApiException(int httpCode, String errorCode, String message) {
+            super(message);
+            this.httpCode = httpCode;
+            this.errorCode = errorCode;
+        }
+
+        @Override
+        public String getMessage() {
+            return "[" + httpCode + " " + errorCode + "] " + super.getMessage();
+        }
+    }
+
+    /** 等待 Future 并在超时时中断（供 UI 线程等待，避免长期卡死） */
+    public static String await(Future<String> f) throws Exception {
+        try {
+            return f.get(120, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            f.cancel(true);
+            throw new Exception("请求超时");
+        }
+    }
+}

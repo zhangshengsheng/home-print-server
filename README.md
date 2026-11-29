@@ -2,6 +2,8 @@
 
 把家里的 HP Smart Tank 750 变成可从外网调用的 HTTP 打印服务，部署在飞牛 NAS（ARM / x86 均可）的 Docker 容器中。代码推送到 GitHub 后，由 GitHub Actions 自动构建 **amd64 + arm64 双架构镜像**并推送到 GHCR，NAS 直接拉取即可，无需在本机安装 Docker。
 
+工程还包含一个 **Android 客户端 App**（`android/` 目录），GitHub Actions 会自动构建 APK，手机安装后可直接调用打印服务。详见 [`android/README.md`](android/README.md)。
+
 ## 功能特性
 
 - **异步任务模型**：提交返回 `202 + job_id`，通过接口查询真实状态，不再误报"已打印完成"
@@ -31,7 +33,14 @@
 ├── entrypoint.sh             # 启动 CUPS 并注册打印机
 ├── docker-compose.yml        # NAS 部署配置（需要修改）
 ├── .dockerignore
-├── .github/workflows/docker-image.yml   # 自动构建并推送 GHCR
+├── .github/workflows/
+│   ├── docker-image.yml         # 自动构建并推送 GHCR 镜像
+│   └── android-apk.yml          # 自动构建 Android APK
+├── android/                     # Android 客户端 App（独立可打包）
+│   ├── app/src/main/java/...    # 原生 Java 页面与网络客户端
+│   ├── app/src/main/res/        # 布局与资源
+│   ├── gradle/wrapper/          # Gradle 8.7
+│   └── README.md                # APK 构建与使用说明
 ├── docs/
 │   ├── 需求说明_V1.2.md
 │   └── 需求说明_V1.1.md
@@ -217,7 +226,21 @@ curl -X POST http://NAS的IP:18080/api/print \
 
 ---
 
-## 五、常见问题
+## 五、Android 客户端 App
+
+工程内置 `android/` 目录，是一个原生 Android App（Java + HttpURLConnection，零第三方依赖），可直接调用上面部署好的打印服务。
+
+**自动出包**：推送到 `main` 后，仓库 Actions 页会同时运行「构建 Android APK」任务；完成后在本次运行的 **Artifacts** 区下载 `home-print-apk`，解压得到 `家庭打印-v1.0.apk`，传到手机安装即可（Android 7.0+）。
+
+**App 内功能**：服务器设置与连接测试、文字/文件/批量/原始字节四种打印、双面/颜色/纸张参数、任务列表与详情、取消任务、设备状态/墨量/用量/队列。
+
+**手机配置**：App 里填服务地址（如 `http://192.0.2.10:18080` 或公网地址）和 API 密钥，与 `docker-compose.yml` 一致。手机和 NAS 需网络互通。
+
+详细构建方式与排错见 [`android/README.md`](android/README.md)。
+
+---
+
+## 六、常见问题
 
 **Q：Actions 构建失败，提示 `denied: permission denied for package`**
 A：仓库 Settings → Actions → General → Workflow permissions，勾选 "Read and write permissions"。

@@ -4,5 +4,6 @@ data
 *.md
 client.py
 docker-compose.yml
+android
 __pycache__
 *.pyc

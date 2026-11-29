@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">家庭打印</string>
+    <string name="settings">服务器设置</string>
+    <string name="print">打印</string>
+    <string name="jobs">任务</string>
+    <string name="device">设备</string>
+    <string name="server_url">服务地址</string>
+    <string name="api_key">API 密钥</string>
+    <string name="printer_name">打印机（可选）</string>
+    <string name="save">保存</string>
+    <string name="test_connection">测试连接</string>
+    <string name="print_type">打印类型</string>
+    <string name="text_content">文字内容</string>
+    <string name="select_file">选择文件</string>
+    <string name="copies">份数</string>
+    <string name="duplex">双面</string>
+    <string name="color_mode">颜色</string>
+    <string name="submit">提交打印</string>
+    <string name="refresh">刷新</string>
+    <string name="cancel_job">取消任务</string>
+    <string name="loading">加载中…</string>
+    <string name="not_configured">请先在设置中填写服务地址与密钥</string>
+</resources>

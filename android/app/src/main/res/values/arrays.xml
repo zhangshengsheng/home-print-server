@@ -1,0 +1,40 @@
+<resources>
+    <string-array name="print_types">
+        <item>文字打印</item>
+        <item>文件打印</item>
+        <item>批量文件（PDF 合并）</item>
+        <item>原始字节流</item>
+    </string-array>
+    <string-array name="duplex_options">
+        <item>单面</item>
+        <item>长边双面</item>
+        <item>短边双面</item>
+    </string-array>
+    <string-array name="duplex_values" translatable="false">
+        <item>none</item>
+        <item>long_edge</item>
+        <item>short_edge</item>
+    </string-array>
+    <string-array name="color_options">
+        <item>默认</item>
+        <item>彩色</item>
+        <item>黑白</item>
+    </string-array>
+    <string-array name="color_values" translatable="false">
+        <item></item>
+        <item>color</item>
+        <item>monochrome</item>
+    </string-array>
+    <string-array name="paper_options">
+        <item>A4</item>
+        <item>A5</item>
+        <item>Letter</item>
+        <item>B5</item>
+    </string-array>
+    <string-array name="paper_values" translatable="false">
+        <item>A4</item>
+        <item>A5</item>
+        <item>Letter</item>
+        <item>B5</item>
+    </string-array>
+</resources>

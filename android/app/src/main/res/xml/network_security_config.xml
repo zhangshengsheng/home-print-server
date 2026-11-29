@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 允许访问家庭局域网的 HTTP 服务（如 http://192.0.2.10:18080） -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
