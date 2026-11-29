@@ -136,6 +136,51 @@
             android:text="@string/save"
             android:layout_marginTop="24dp" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="低墨通知（保存到服务端）"
+            android:textStyle="bold"
+            android:textSize="14sp"
+            android:textColor="#222222"
+            android:layout_marginTop="26dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="通知渠道"
+            android:textSize="13sp"
+            android:textColor="#333333"
+            android:layout_marginTop="12dp" />
+        <Spinner
+            android:id="@+id/sp_webhook_type"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:entries="@array/webhook_type_options" />
+
+        <EditText
+            android:id="@+id/et_webhook_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/webhook_url_hint"
+            android:inputType="textUri"
+            android:importantForAutofill="no" />
+
+        <EditText
+            android:id="@+id/et_webhook_secret"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/webhook_secret_hint"
+            android:inputType="textVisiblePassword"
+            android:importantForAutofill="no" />
+
+        <Button
+            android:id="@+id/btn_test_notify"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/test_notify"
+            android:layout_marginTop="8dp" />
+
         <Button
             android:id="@+id/btn_test"
             android:layout_width="match_parent"

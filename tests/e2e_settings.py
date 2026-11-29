@@ -187,8 +187,12 @@ def main():
         print("=== 首页含设置入口 ===")
         html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
             f"http://127.0.0.1:{PORT}/", timeout=10).read().decode()
-        for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups", "pagerange"):
+        for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups",
+                   "pagerange", "previewBtn", "previewRow", "PARAM_VALUES", "formatParamValue"):
             check(f"首页含 {kw}", kw in html)
+        # 参数值中文映射：none 应显示为单面
+        check("单双面 none 显示为中文单面", 'none: "单面"' in html)
+        check("颜色 color 显示为中文彩色", 'color: "彩色"' in html)
 
         print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
         return 0 if FAIL == 0 else 1

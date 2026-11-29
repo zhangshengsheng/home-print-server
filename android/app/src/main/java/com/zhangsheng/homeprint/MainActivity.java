@@ -29,6 +29,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.btn_print).setOnClickListener(v -> go(PrintActivity.class));
         findViewById(R.id.btn_jobs).setOnClickListener(v -> go(JobsActivity.class));
         findViewById(R.id.btn_device).setOnClickListener(v -> go(DeviceActivity.class));
+        findViewById(R.id.btn_backups).setOnClickListener(v -> go(BackupsActivity.class));
         findViewById(R.id.btn_settings).setOnClickListener(v -> go(SettingsActivity.class));
     }
 

@@ -59,6 +59,33 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:text="@string/ink_history"
+            android:textStyle="bold"
+            android:textSize="15sp"
+            android:layout_marginTop="16dp" />
+        <TextView
+            android:id="@+id/tv_monitor"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/loading"
+            android:textSize="13sp"
+            android:background="#F5F5F5"
+            android:padding="10dp"
+            android:layout_marginTop="6dp" />
+        <TextView
+            android:id="@+id/tv_ink_trend"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/loading"
+            android:textSize="12sp"
+            android:fontFamily="monospace"
+            android:background="#F5F5F5"
+            android:padding="10dp"
+            android:layout_marginTop="6dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:text="用量统计（近 30 天）"
             android:textStyle="bold"
             android:textSize="15sp"

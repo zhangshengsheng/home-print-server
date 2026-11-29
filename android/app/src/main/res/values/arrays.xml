@@ -37,4 +37,20 @@
         <item>Letter</item>
         <item>B5</item>
     </string-array>
+    <string-array name="webhook_type_options">
+        <item>通用</item>
+        <item>企业微信</item>
+        <item>钉钉（加签请填密钥）</item>
+        <item>飞书</item>
+        <item>Bark</item>
+        <item>ntfy</item>
+    </string-array>
+    <string-array name="webhook_type_values" translatable="false">
+        <item>generic</item>
+        <item>wecom</item>
+        <item>dingtalk</item>
+        <item>feishu</item>
+        <item>bark</item>
+        <item>ntfy</item>
+    </string-array>
 </resources>

@@ -24,6 +24,7 @@
         <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".PrintActivity" android:exported="false" />
         <activity android:name=".JobsActivity" android:exported="false" />
+        <activity android:name=".BackupsActivity" android:exported="false" />
         <activity android:name=".DeviceActivity" android:exported="false" />
         <activity android:name=".UpdateActivity" android:exported="false" />
 

@@ -30,8 +30,86 @@ public class DeviceActivity extends Activity {
     private void refresh() {
         fetch("/api/printers", R.id.tv_printers, "printers");
         loadDeviceStatus();
+        loadInkMonitor();
+        loadInkTrend();
         fetch("/api/usage?days=30", R.id.tv_usage, null);
         fetch("/api/queue", R.id.tv_queue, "queue");
+    }
+
+    /** 墨水监控状态：采样、阈值、告警。 */
+    private void loadInkMonitor() {
+        new Thread(() -> {
+            try {
+                JSONObject o = new JSONObject(api.request("/api/monitor/status", "GET", null));
+                StringBuilder sb = new StringBuilder();
+                sb.append("监控：").append(o.optBoolean("enabled", false) ? "已开启" : "已关闭");
+                if (!o.isNull("interval_minutes")) sb.append(" · 每 ").append(o.optInt("interval_minutes")).append(" 分钟采样");
+                JSONObject th = o.optJSONObject("thresholds");
+                int low = th == null ? -1 : th.optInt("low", -1);
+                int crit = th == null ? -1 : th.optInt("critical", -1);
+                if (low >= 0) sb.append("\n低墨阈值 ").append(low).append("% · 临界 ").append(crit).append("%");
+                int samples = o.optInt("samples", 0);
+                sb.append("\n已采样 ").append(samples).append(" 次");
+                JSONArray alerts = o.optJSONArray("alerts");
+                if (alerts != null && alerts.length() > 0) {
+                    sb.append("\n最近告警 ").append(alerts.length()).append(" 条：");
+                    for (int i = 0; i < Math.min(3, alerts.length()); i++) {
+                        JSONObject a = alerts.optJSONObject(i);
+                        sb.append("\n  • ").append(a.optString("message", a.optString("level", " alert")));
+                    }
+                } else {
+                    sb.append("\n暂无告警");
+                }
+                final String text = sb.toString();
+                main.post(() -> ((TextView) findViewById(R.id.tv_monitor)).setText(text));
+            } catch (Exception e) {
+                main.post(() -> ((TextView) findViewById(R.id.tv_monitor)).setText("获取失败：" + e.getMessage()));
+            }
+        }).start();
+    }
+
+    /** 墨水趋势：把采样序列渲染成紧凑文本折线（近 7 天，每色取末 12 点）。 */
+    private void loadInkTrend() {
+        new Thread(() -> {
+            try {
+                JSONObject o = new JSONObject(api.request("/api/ink/history?hours=168", "GET", null));
+                JSONObject series = o.optJSONObject("series");
+                StringBuilder sb = new StringBuilder();
+                if (series != null) {
+                    String[] colors = {"C", "M", "Y", "K"};
+                    String[] names = {"青", "品", "黄", "黑"};
+                    for (int c = 0; c < colors.length; c++) {
+                        JSONArray pts = series.optJSONArray(colors[c]);
+                        if (pts == null || pts.length() == 0) {
+                            sb.append(names[c]).append(" 无数据\n");
+                            continue;
+                        }
+                        int from = Math.max(0, pts.length() - 12);
+                        sb.append(names[c]).append(" ");
+                        for (int i = from; i < pts.length(); i++) {
+                            int p = pts.optJSONObject(i).optInt("percent", -1);
+                            sb.append(p >= 0 ? bar(p) : "?");
+                        }
+                        int last = pts.optJSONObject(pts.length() - 1).optInt("percent", -1);
+                        sb.append("  ").append(last >= 0 ? last + "%" : "?").append('\n');
+                    }
+                }
+                if (sb.length() == 0) sb.append("暂无墨水历史采样（监控开启后按间隔记录）");
+                final String text = sb.toString();
+                main.post(() -> ((TextView) findViewById(R.id.tv_ink_trend)).setText(text));
+            } catch (Exception e) {
+                main.post(() -> ((TextView) findViewById(R.id.tv_ink_trend)).setText("获取失败：" + e.getMessage()));
+            }
+        }).start();
+    }
+
+    /** 用 5 格块表示百分比档位，纯文本无需图表库。 */
+    private String bar(int percent) {
+        int filled = Math.max(0, Math.min(5, (percent + 9) / 20));
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < filled; i++) b.append('█');
+        for (int i = filled; i < 5; i++) b.append('░');
+        return b.toString();
     }
 
     /** 设备状态：结构化展示墨量、固件、累计页数，而不是原始 JSON。 */

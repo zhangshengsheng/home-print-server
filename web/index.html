@@ -155,6 +155,8 @@
   .file-info{margin-top:10px;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:12px;max-width:100%}
   .file-info .icon{width:16px;height:16px;color:var(--accent)}
   .file-info b{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+  .preview-row{margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .preview-row .btn{padding:7px 12px;font-size:12px}
   .options{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
   .options-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
   .options-head h4{font-size:13px;margin:0;color:#3c4a5e}
@@ -438,6 +440,12 @@
             <strong>点击选择，或把文件拖到这里</strong>
             <span>PDF / 图片 / Office / 文本，最大 30 MB</span>
             <div id="fileInfo" class="file-info hidden"></div>
+          </div>
+          <div class="preview-row hidden" id="previewRow">
+            <button id="previewBtn" class="btn btn-ghost" type="button">
+              <svg class="icon"><use href="#i-file"/></svg>打印预览
+            </button>
+            <span class="muted" style="font-size:11px">在新标签打开，可先用浏览器分页/缩放确认内容</span>
           </div>
         </div>
 
@@ -740,7 +748,7 @@
   const PARAM_LABELS = {
     page_count: "页数",
     copies: "份数",
-    duplex: "双面",
+    duplex: "单双面",
     color_mode: "颜色",
     media_size: "纸张",
     media_type: "介质",
@@ -752,6 +760,22 @@
     job_name: "任务名",
     raw_format: "原始格式",
   };
+
+  // 参数值翻译成中文，避免 "双面: none" 这类英文原值造成误解
+  const PARAM_VALUES = {
+    duplex: { none: "单面", long_edge: "长边双面", short_edge: "短边双面", printer_default: "设备默认" },
+    color_mode: { color: "彩色", monochrome: "黑白", printer_default: "设备默认" },
+    media_size: { A4: "A4", A5: "A5", B5: "B5", Letter: "Letter", printer_default: "设备默认" },
+    print_quality: { draft: "草稿", normal: "标准", high: "高质量" },
+    allow_fallback: { true: "已开启", false: "未开启" },
+  };
+  function formatParamValue(key, value) {
+    const map = PARAM_VALUES[key];
+    const str = String(value);
+    if (map && Object.prototype.hasOwnProperty.call(map, str)) return map[str];
+    if (value === true || value === false) return value ? "是" : "否";
+    return value;
+  }
 
   const SOURCE_LABELS = {
     ipp_lpoptions: "设备 IPP 上报",
@@ -1388,7 +1412,7 @@
     const paramText = Object.keys(params).length
       ? Object.entries(params).map(([k, v]) => {
           const label = PARAM_LABELS[k] || k;
-          const value = typeof v === "object" ? JSON.stringify(v) : v;
+          const value = typeof v === "object" ? JSON.stringify(v) : formatParamValue(k, v);
           return label + ": " + value;
         }).join("\n")
       : "无额外参数";
@@ -1452,9 +1476,12 @@
   function setFile(file) {
     state.file = file || null;
     const info = $("fileInfo");
+    const previewRow = $("previewRow");
+    if (state.previewUrl) { URL.revokeObjectURL(state.previewUrl); state.previewUrl = null; }
     if (!file) {
       info.classList.add("hidden");
       info.innerHTML = "";
+      previewRow.classList.add("hidden");
       return;
     }
     const size = file.size > 1024 * 1024
@@ -1463,6 +1490,16 @@
     info.innerHTML = '<svg class="icon"><use href="#i-file"/></svg><b>' +
       escapeHtml(file.name) + '</b><span class="muted">' + size + '</span>';
     info.classList.remove("hidden");
+    // PDF/图片可用浏览器原生打开预览；Office 等格式浏览器无法渲染，隐藏入口
+    const name = file.name.toLowerCase();
+    state.previewUrl = URL.createObjectURL(file);
+    const canPreview = name.endsWith(".pdf") || file.type.startsWith("image/");
+    previewRow.classList.toggle("hidden", !canPreview);
+  }
+
+  function openPreview() {
+    if (!state.previewUrl) return;
+    window.open(state.previewUrl, "_blank", "noopener");
   }
 
   function fileToBase64(file) {
@@ -1826,6 +1863,7 @@
       }
     });
     $("file").addEventListener("change", (e) => setFile(e.target.files && e.target.files[0]));
+    $("previewBtn").addEventListener("click", openPreview);
     ["dragenter", "dragover"].forEach((name) => {
       $("dropzone").addEventListener(name, (e) => {
         e.preventDefault();
