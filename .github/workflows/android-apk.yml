@@ -12,9 +12,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # 需要写权限：把构建出的 APK 写回 apk/ 目录，触发镜像重新构建
+    # 需要写权限：把构建出的 APK 写回 apk/ 目录，并显式触发镜像重新构建
     permissions:
       contents: write
+      actions: write
     env:
       # ubuntu-latest 预装 Android SDK 的路径，AGP 会自动使用
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -57,7 +58,8 @@ jobs:
           path: artifacts/*.apk
           retention-days: 30
 
-      - name: 写回仓库并更新版本清单（触发镜像重建）
+      - name: 写回仓库并更新版本清单
+        id: writeback
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk apk/home-print.apk
           python apk/update_manifest.py
@@ -69,7 +71,18 @@ jobs:
           else
             git commit -m "chore: 更新内置 APK 与版本清单"
             git push origin HEAD:main
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # GITHUB_TOKEN 产生的提交不会自动触发其他 workflow，必须显式派发
+      - name: 显式触发镜像重新构建
+        if: steps.writeback.outputs.changed == 'true'
+        run: |
+          curl -sS -X POST \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/docker-image.yml/dispatches" \
+            -d '{"ref":"main"}'
 
       - name: 附到 GitHub Release（tag 触发时）
         if: startsWith(github.ref, 'refs/tags/')

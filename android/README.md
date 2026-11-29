@@ -23,7 +23,7 @@
 - 在本次运行的 **Artifacts** 区下载 `home-print-apk`，解压得到 `家庭打印-v<版本号>.apk`
 - 手机浏览器打开该 Artifact 下载链接，或传到手机后点击安装
 
-构建成功后，工作流还会自动把 APK 写回仓库 `apk/home-print.apk`，并更新 `apk/manifest.json`（版本号、更新说明、SHA-256、大小）。这一提交会触发 Docker 镜像重新构建，**新镜像启动后 App 就能检测到更新**。
+构建成功后，工作流还会自动把 APK 写回仓库 `apk/home-print.apk`，并更新 `apk/manifest.json`（版本号、更新说明、SHA-256、大小），然后显式触发 Docker 镜像重新构建（GitHub 用 token 推的提交不会自动触发其他工作流）。**新镜像启动后 App 就能检测到更新**。
 
 Artifact 保留 30 天。若打 tag（如 `git tag v1.1 && git push --tags`），APK 还会自动附到对应 Release。
 
