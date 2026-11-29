@@ -149,9 +149,18 @@ class RateLimiter:
         now = time.monotonic()
         with self._lock:
             dq = self._hits[key]
+            # 60 秒滑动窗口
             while dq and dq[0] <= now - 60:
                 dq.popleft()
-            if len(dq) >= self.per_minute or (len(dq) >= self.burst and now - (dq[-1] if dq else 0) < 1):
+            # 1 秒瞬时突发保护：统计最近 1 秒内的命中数，超过 burst 才拒绝。
+            # 注意不要写成"窗口内累计超过 burst 就要求 1 秒间隔"——那会让
+            # 页面刷新几次后（累计命中 > burst）正常请求被大面积 429。
+            recent = 0
+            for hit in reversed(dq):
+                if now - hit >= 1.0:
+                    break
+                recent += 1
+            if len(dq) >= self.per_minute or recent >= self.burst:
                 raise rate_limited()
             dq.append(now)
 

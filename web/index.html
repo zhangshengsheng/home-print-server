@@ -115,6 +115,19 @@
   .notice{margin-top:auto;padding:10px 12px;border-radius:12px;background:var(--warn-soft);color:#8a4b05;font-size:11.5px;line-height:1.5;border:1px solid rgba(180,83,9,.12)}
   .notice.danger{background:var(--danger-soft);color:#9f1d1d;border-color:rgba(220,38,38,.12)}
 
+  /* 墨水监控：四色独立余量 + 剩余天数 */
+  .ink-bars{display:grid;gap:9px;padding:13px 0 4px;border-top:1px solid var(--line)}
+  .ink-bar{display:grid;grid-template-columns:34px 1fr 76px;align-items:center;gap:10px}
+  .ink-bar .nm{font-size:11px;color:var(--muted)}
+  .ink-bar .track{height:7px;border-radius:99px;background:var(--surface-3);overflow:hidden}
+  .ink-bar .fill{display:block;height:100%;border-radius:99px;transition:width .45s ease}
+  .ink-bar .val{font-size:11.5px;text-align:right;font-variant-numeric:tabular-nums;line-height:1.35}
+  .ink-bar .val em{display:block;font-style:normal;font-size:10px;color:#8b97a8}
+  .ink-bar.low .val{color:var(--warn);font-weight:700}
+  .ink-bar.critical .val{color:var(--danger);font-weight:700}
+  .ink-monitor{font-size:10.5px;color:#8b97a8;line-height:1.55;padding-top:8px}
+  .ink-monitor b{color:var(--text);font-weight:600}
+
   /* content */
   .content-grid{display:grid;grid-template-columns:1.35fr .85fr;gap:18px;align-items:start}
   .print-card{padding:22px}
@@ -343,6 +356,7 @@
             <small id="inkHint">设备未返回墨量，不代表缺墨</small>
           </div>
         </div>
+        <div id="inkBars" class="ink-bars hidden"></div>
         <div class="supply-row">
           <div class="supply-icon"><svg class="icon"><use href="#i-paper"/></svg></div>
           <div>
@@ -351,6 +365,7 @@
             <small id="paperHint">未获取到纸盒状态</small>
           </div>
         </div>
+        <div id="inkMonitor" class="ink-monitor hidden"></div>
         <div id="reasonBox" class="notice hidden"></div>
       </aside>
     </section>
@@ -551,6 +566,9 @@
     unknown: ["状态未知", "warn"],
   };
 
+  // 四色墨水对应的品牌色（用于余量条）
+  const INK_COLORS = { C: "#06b6d4", M: "#db2777", Y: "#eab308", K: "#1f2329" };
+
   const STATE_LABELS = {
     idle: "空闲",
     printing: "打印中",
@@ -748,23 +766,40 @@
     if (opts.body && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const res = await fetch(path, Object.assign({}, opts, { headers }));
-    const text = await res.text();
-    let data = {};
-    if (text) {
-      try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+    const isGet = !opts.method || opts.method.toUpperCase() === "GET";
+    // 读接口遇到限流（429）时静默退避重试一次，避免把"请求太频繁"当成页面故障。
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const text = await res.text();
+      let data = {};
+      if (text) {
+        try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+      }
+      if (res.status === 429 && isGet && attempt < 1) {
+        await new Promise(r => setTimeout(r, 1400));
+        continue;
+      }
+      if (!res.ok) {
+        const err = new Error(
+          (data && data.error && data.error.message) ||
+          (data && data.message) ||
+          ("请求失败 (" + res.status + ")")
+        );
+        err.status = res.status;
+        err.payload = data;
+        err.throttled = res.status === 429;
+        throw err;
+      }
+      return data;
     }
-    if (!res.ok) {
-      const err = new Error(
-        (data && data.error && data.error.message) ||
-        (data && data.message) ||
-        ("请求失败 (" + res.status + ")")
-      );
-      err.status = res.status;
-      err.payload = data;
-      throw err;
-    }
-    return data;
+  }
+
+  // 把技术性错误翻译成用户能理解的提示
+  function friendlyError(err) {
+    if (err && err.throttled) return "请求太频繁，稍后会自动重试";
+    if (err && err.status === 401) return "API 密钥无效，请重新输入";
+    if (err && (err.status === 0 || err.name === "TypeError")) return "无法连接服务，请检查网络";
+    return (err && err.message) || "未知错误";
   }
 
   function storedKey() {
@@ -951,8 +986,12 @@
     const inkItems = device.ink && Array.isArray(device.ink.items) ? device.ink.items : null;
     const inks = normalizeInk(device.ink_levels, inkItems);
     if (inks.length) {
-      $("inkText").textContent = inks.map((i) => i.name + " " + i.text).join(" · ");
-      $("inkHint").textContent = "设备已上报墨量";
+      const pcts = inks.map((i) => i.pct).filter((v) => typeof v === "number");
+      const min = pcts.length ? Math.min.apply(null, pcts) : null;
+      $("inkText").textContent = min != null
+        ? "最低 " + min + "% · 共 " + inks.length + " 色"
+        : inks.map((i) => i.name + " " + i.text).join(" · ");
+      $("inkHint").textContent = "来源 HP LEDM inkTank，四色独立读数";
     } else {
       $("inkText").textContent = "未上报";
       $("inkHint").textContent = "设备未返回墨量，不代表缺墨";
@@ -995,15 +1034,61 @@
     try {
       const data = await api("/api/device/status" + (refresh ? "?refresh=1" : ""));
       renderDevice(data);
+      loadInk();  // 墨量趋势独立加载，失败不影响设备状态展示
       return data;
     } catch (err) {
-      $("onlineText").textContent = "状态读取失败：" + err.message;
+      $("onlineText").textContent = "状态读取失败：" + friendlyError(err);
       $("statePill").textContent = "未知";
       $("statePill").className = "pill danger";
       throw err;
     } finally {
       if (refresh) btn.disabled = false;
     }
+  }
+
+  // 墨水监控：四色独立余量条 + 日耗推算的剩余天数
+  async function loadInk() {
+    let data;
+    try {
+      data = await api("/api/ink");
+    } catch (err) {
+      return;  // 监控未启用或无历史数据时静默
+    }
+    const box = $("inkBars");
+    const tanks = data && Array.isArray(data.tanks) ? data.tanks : [];
+    const usable = tanks.filter((t) => t.percent != null);
+    if (!usable.length) {
+      box.classList.add("hidden");
+      return;
+    }
+    const low = (data.monitor && data.monitor.thresholds && data.monitor.thresholds.low) || 20;
+    const critical = (data.monitor && data.monitor.thresholds && data.monitor.thresholds.critical) || 5;
+    box.innerHTML = tanks.map((t) => {
+      const pct = t.percent == null ? 0 : Math.max(0, Math.min(100, t.percent));
+      const cls = t.percent == null ? "" : (t.percent <= critical ? "critical" : (t.percent <= low ? "low" : ""));
+      const color = INK_COLORS[t.label] || "var(--accent)";
+      const tail = t.days_left != null
+        ? "<em>约 " + t.days_left + " 天</em>"
+        : (t.rate_per_day ? "<em>" + t.rate_per_day + "%/天</em>" : "");
+      return '<div class="ink-bar ' + cls + '">'
+        + '<span class="nm">' + (t.name || t.label || "") + "</span>"
+        + '<span class="track"><span class="fill" style="width:' + pct + "%;background:" + color + '"></span></span>'
+        + '<span class="val">' + (t.percent == null ? "—" : t.percent + "%") + tail + "</span>"
+        + "</div>";
+    }).join("");
+    box.classList.remove("hidden");
+
+    const mon = data.monitor || {};
+    const th = mon.thresholds || {};
+    const el = $("inkMonitor");
+    el.classList.remove("hidden");
+    el.innerHTML = "<b>墨水监控" + (mon.enabled ? "运行中" : "未启用") + "</b>"
+      + " · 每 " + (mon.interval_minutes || "—") + " 分钟采样"
+      + " · 低墨 " + (th.low != null ? th.low : low) + "% / 临界 " + (th.critical != null ? th.critical : critical) + "%"
+      + (mon.last_poll_at ? " · 上次 " + relativeTime(mon.last_poll_at) : "")
+      + (mon.channels && (mon.channels.webhook || mon.channels.email)
+          ? " · 已接入" + [mon.channels.webhook ? "Webhook" : "", mon.channels.email ? "邮件" : ""].filter(Boolean).join("+")
+          : " · 未配置通知渠道");
   }
 
   function statusInfo(status) {
@@ -1051,11 +1136,11 @@
       renderJobs(data.jobs || []);
     } catch (err) {
       if (!quiet) {
-        toast("任务读取失败：" + err.message, "err");
+        toast("任务读取失败：" + friendlyError(err), "err");
         if (!state.jobs.length) {
           $("jobsList").innerHTML = "";
           const empty = $("jobsEmpty");
-          empty.textContent = "任务读取失败：" + err.message + "。可点右上角刷新重试。";
+          empty.textContent = "任务读取失败：" + friendlyError(err) + "。可点右上角刷新重试。";
           empty.classList.remove("hidden");
         }
       }
@@ -1139,7 +1224,7 @@
       const job = await api("/api/jobs/" + encodeURIComponent(id));
       renderJobDetail(job);
     } catch (err) {
-      $("jobDetail").innerHTML = '<div class="empty">读取失败：' + escapeHtml(err.message) + '</div>';
+      $("jobDetail").innerHTML = '<div class="empty">读取失败：' + escapeHtml(friendlyError(err)) + '</div>';
     }
   }
 

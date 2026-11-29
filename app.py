@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import config
+import inkmonitor as ink
 import printer
 import security
 from errors import (
@@ -319,6 +320,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"printers": printer.list_printers()})
             if method == "GET" and path == "/api/device/status":
                 return self._send(200, printer.get_device_status(refresh="refresh=1" in query))
+            # ---- 墨水监控 ----
+            if method == "GET" and path == "/api/ink":
+                return self._send(200, ink.get_monitor().snapshot())
+            if method == "GET" and path == "/api/ink/history":
+                try:
+                    hours = max(1, min(24 * 365, int(query.get("hours", ["168"])[0])))
+                except ValueError:
+                    hours = 168
+                label = (query.get("label", [""])[0] or "").upper()
+                return self._send(200, self._ink_history(hours, label))
+            if method == "GET" and path == "/api/monitor/status":
+                monitor = ink.get_monitor()
+                return self._send(200, {**monitor.status(), "alerts": monitor.store.recent_alerts(20)})
+            if method == "POST" and path == "/api/monitor/poll":
+                return self._send(200, ink.get_monitor().poll_once(notify_enabled=True))
+            if method == "POST" and path == "/api/notify/test":
+                result = ink.notify(
+                    "家庭打印服务 · 通知测试",
+                    f"这是一条测试通知。\n设备：{config.PRINTER_HOST}\n版本：{config.VERSION}",
+                    "info",
+                )
+                return self._send(200, result)
             if method == "GET" and path == "/api/usage":
                 try:
                     days = int(query.get("days", ["30"])[0])
@@ -733,6 +756,24 @@ class Handler(BaseHTTPRequestHandler):
             "scan_probe_at": _scan_capabilities.get("probed_at"),
         }
 
+    def _ink_history(self, hours: int, label: str = "") -> dict:
+        """返回指定时间窗内的墨量采样序列，供前端画趋势图。"""
+        store_ = ink.get_monitor().store
+        labels = [label] if label in ink.LABELS else list(ink.LABELS)
+        out = {}
+        for lb in labels:
+            pts = store_.samples(lb, days=max(1, (hours + 23) // 24))
+            out[lb] = [{"at": a, "percent": p} for a, p in pts][-500:]
+        return {
+            "hours": hours,
+            "labels": labels,
+            "series": out,
+            "usage": [{"at": a, "total_pages": p}
+                      for a, p in store_.usage_series(days=max(1, (hours + 23) // 24))][-500:],
+            "thresholds": {"low": config.INK_LOW_THRESHOLD,
+                           "critical": config.INK_CRITICAL_THRESHOLD},
+        }
+
 
 def main():
     recovery = store.recover_on_startup()
@@ -744,12 +785,20 @@ def main():
     for p in problems:
         log(f"预检警告: {p}")
     worker.start()
+    monitor = ink.get_monitor()
+    monitor.start()
+    if config.INK_MONITOR_ENABLED:
+        log(f"墨水监控：每 {config.INK_POLL_MINUTES} 分钟采样；低墨 {config.INK_LOW_THRESHOLD}%、"
+            f"临界 {config.INK_CRITICAL_THRESHOLD}%、预测 {config.INK_FORECAST_DAYS} 天；"
+            f"通知渠道={config.NOTIFY_WEBHOOK_TYPE if config.NOTIFY_WEBHOOK_URL else '未配置'}"
+            f"{'/邮件' if config.NOTIFY_EMAIL_ENABLED else ''}")
     server = ThreadingHTTPServer((config.LISTEN_HOST, config.LISTEN_PORT), Handler)
     server.daemon_threads = True
     log(f"HTTP 服务监听 {config.LISTEN_HOST}:{config.LISTEN_PORT} 版本 {config.VERSION}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        monitor.stop()
         worker.stop()
         log("服务已停止")
 

@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 
 def env(name: str, default: str) -> str:
@@ -132,6 +132,44 @@ CALLBACK_MAX_RETRIES = env_int("CALLBACK_MAX_RETRIES", 3)
 
 # ---------------- 设备状态 ----------------
 LOW_INK_THRESHOLD = env_int("LOW_INK_THRESHOLD", 20)
+
+# ---------------- 墨水长期监控 ----------------
+# 后台线程按 INK_POLL_MINUTES 采样，写入 SQLite，用于趋势与剩余天数估算
+INK_MONITOR_ENABLED = env_bool("INK_MONITOR_ENABLED", True)
+INK_POLL_MINUTES = env_int("INK_POLL_MINUTES", 30)
+# 首次启动立即采样一次，之后按周期执行
+INK_POLL_ON_START = env_bool("INK_POLL_ON_START", True)
+# 告警阈值（百分比）
+INK_LOW_THRESHOLD = env_int("INK_LOW_THRESHOLD", LOW_INK_THRESHOLD)
+INK_CRITICAL_THRESHOLD = env_int("INK_CRITICAL_THRESHOLD", 5)
+# 按日耗速率推算，剩余天数低于该值时提前预警；0 表示关闭预测告警
+INK_FORECAST_DAYS = env_int("INK_FORECAST_DAYS", 10)
+# 同一支墨水同一级别告警的最小间隔，避免刷屏
+INK_ALERT_COOLDOWN_HOURS = env_int("INK_ALERT_COOLDOWN_HOURS", 12)
+# 单次采样内墨量骤降超过该百分点，判定为异常（漏墨/误报）
+INK_SUDDEN_DROP = env_int("INK_SUDDEN_DROP", 10)
+# 采样保留天数
+INK_SAMPLE_RETENTION_DAYS = env_int("INK_SAMPLE_RETENTION_DAYS", 180)
+# 连续离线多少次后告警
+INK_OFFLINE_ALERT_AFTER = env_int("INK_OFFLINE_ALERT_AFTER", 3)
+
+# ---- 通知渠道（Webhook 与邮件，两者可同时启用）----
+# 支持类型：generic / wecom（企业微信机器人）/ dingtalk / feishu / serverchan / bark / ntfy / telegram
+NOTIFY_WEBHOOK_URL = env("NOTIFY_WEBHOOK_URL", "").strip()
+NOTIFY_WEBHOOK_TYPE = env("NOTIFY_WEBHOOK_TYPE", "generic").strip().lower()
+# telegram 需要 chat_id；bark 直接把 token 放在 URL 里即可
+NOTIFY_TELEGRAM_CHAT_ID = env("NOTIFY_TELEGRAM_CHAT_ID", "").strip()
+NOTIFY_TIMEOUT_SECONDS = env_int("NOTIFY_TIMEOUT_SECONDS", 10)
+
+NOTIFY_EMAIL_ENABLED = env_bool("NOTIFY_EMAIL_ENABLED", False)
+NOTIFY_EMAIL_HOST = env("NOTIFY_EMAIL_HOST", "").strip()
+NOTIFY_EMAIL_PORT = env_int("NOTIFY_EMAIL_PORT", 465)
+NOTIFY_EMAIL_SSL = env_bool("NOTIFY_EMAIL_SSL", True)
+NOTIFY_EMAIL_STARTTLS = env_bool("NOTIFY_EMAIL_STARTTLS", False)
+NOTIFY_EMAIL_USER = env("NOTIFY_EMAIL_USER", "").strip()
+NOTIFY_EMAIL_PASSWORD = env("NOTIFY_EMAIL_PASSWORD", "")
+NOTIFY_EMAIL_TO = [x.strip() for x in env("NOTIFY_EMAIL_TO", "").split(",") if x.strip()]
+NOTIFY_EMAIL_FROM = env("NOTIFY_EMAIL_FROM", NOTIFY_EMAIL_USER).strip()
 
 # 允许的打印文件后缀（仅作初步筛选，最终以魔数检测为准）
 ALLOWED_SUFFIXES = {

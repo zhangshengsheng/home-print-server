@@ -363,10 +363,25 @@ def get_device_status(printer: str = "", *, refresh: bool = False) -> dict:
     if not online:
         state, state_label = "unreachable", "不可达"
 
-    # ---- 墨量：LEDM 优先，兼容旧字段 ----
+    # ---- 墨量：LEDM 墨水箱优先，兼容旧字段 ----
     consumables = ledm_data.get("consumables") or {}
     ink_items = consumables.get("items") or []
     ink_levels = {i["label"]: i["percent"] for i in ink_items if i.get("label")}
+
+    # ---- 纸张：MediaHandlingDyn 的 MediaState（present/empty）----
+    media = ledm_data.get("media") or {}
+    paper_status = {
+        "tray1": media.get("has_paper"),
+        "has_paper": media.get("has_paper"),
+        "trays": media.get("trays") or [],
+        "detail": None,
+    }
+    if media.get("available"):
+        tray = (media.get("trays") or [{}])[0]
+        if tray.get("media_state") == "empty":
+            paper_status["detail"] = "进纸盒缺纸"
+        elif tray.get("media_state") == "present":
+            paper_status["detail"] = f"{tray.get('id') or 'Tray1'} 有纸（{tray.get('size') or '未知尺寸'}）"
 
     # ---- 兼容旧结构 ----
     result = {
@@ -385,9 +400,12 @@ def get_device_status(printer: str = "", *, refresh: bool = False) -> dict:
         "ink": {
             "available": bool(consumables.get("available")),
             "items": ink_items,
+            "tanks": consumables.get("tanks") or [],
+            "printheads": consumables.get("printheads") or [],
+            "source": consumables.get("source"),
             "min_percent": consumables.get("min_percent"),
         },
-        "paper_status": {"tray1": None, "detail": None},
+        "paper_status": paper_status,
         "device": ledm_data.get("device") or {"available": False},
         "usage": ledm_data.get("usage") or {"available": False},
         "alerts": (ledm_data.get("status") or {}).get("alerts") or [],
@@ -403,8 +421,8 @@ def get_device_status(printer: str = "", *, refresh: bool = False) -> dict:
                       ("network_probe" if online else "unknown"),
         "last_success_at": datetime.now().astimezone().isoformat(timespec="seconds") if online else None,
         "last_error": None if online else "设备不可达",
-        "note": ("墨量来自 HP LEDM ConsumableConfigDyn，累计页数来自 ProductUsageDyn；"
-                 "纸张传感器该机型未通过 IPP/LEDM 暴露，故为 null。"),
+        "note": ("墨量来自 HP LEDM ConsumableConfigDyn 的 inkTank（四个墨水箱独立读数），"
+                 "累计页数来自 ProductUsageDyn，纸张有无来自 MediaHandlingDyn 的 MediaState。"),
     }
     with _cap_lock:
         _status_cache[printer] = (now, result)

@@ -71,6 +71,38 @@ services:
       # 可选：限制来源 IP，多个用逗号分隔；留空表示不限制
       ALLOWED_IPS: ""
 
+      # ===== 墨水长期监控 =====
+      INK_MONITOR_ENABLED: "true"
+      # 采样周期（分钟）。墨量变化慢，30 分钟足够；调小会增加打印机唤醒次数
+      INK_POLL_MINUTES: "30"
+      # 阈值：低墨提示 / 临界告警
+      INK_LOW_THRESHOLD: "20"
+      INK_CRITICAL_THRESHOLD: "5"
+      # 按近期日耗推算，剩余不足该天数时提前预警；0=关闭预测告警
+      INK_FORECAST_DAYS: "10"
+      # 同一支墨水同一级别的通知冷却时间（小时），防止重复刷屏
+      INK_ALERT_COOLDOWN_HOURS: "12"
+      INK_SAMPLE_RETENTION_DAYS: "180"
+
+      # ---- 通知渠道：Webhook ----
+      # 类型可选：generic / wecom（企业微信机器人）/ dingtalk / feishu /
+      #          serverchan / bark / ntfy / telegram
+      NOTIFY_WEBHOOK_TYPE: "generic"
+      # 留空=不发送；填了才会真正推送。例：
+      #   企业微信机器人 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx
+      #   ntfy          https://ntfy.sh/你的主题
+      #   Bark          https://api.day.app/你的key
+      NOTIFY_WEBHOOK_URL: ""
+
+      # ---- 通知渠道：邮件（可选）----
+      NOTIFY_EMAIL_ENABLED: "false"
+      NOTIFY_EMAIL_HOST: "smtp.qq.com"
+      NOTIFY_EMAIL_PORT: "465"
+      NOTIFY_EMAIL_SSL: "true"
+      NOTIFY_EMAIL_USER: ""
+      NOTIFY_EMAIL_PASSWORD: ""
+      NOTIFY_EMAIL_TO: ""
+
       TZ: "Asia/Shanghai"
 
     volumes:

@@ -110,5 +110,35 @@ try:
 except ApiError as e:
     check("超限触发 429", e.http_status == 429)
 
+print("\n[6] RateLimiter：burst 是每秒而非每分钟累计（回归用例）")
+# 历史缺陷：写成「窗口内累计命中 >= burst 就要求 1 秒间隔」，
+# 导致用户刷新几次页面后（累计命中 > burst）正常请求被大面积 429。
+_real_monotonic = security.time.monotonic
+try:
+    now = [0.0]
+    security.time.monotonic = lambda: now[0]
+    r2 = security.RateLimiter(60, 20)
+    ok = 0
+    for _ in range(30):          # 30 次、每 0.2 秒一次：累计已超 burst
+        now[0] += 0.2
+        try:
+            r2.check("ip")
+            ok += 1
+        except ApiError:
+            pass
+    check("累计超 burst 但速率正常 -> 全部放行", ok == 30)
+
+    now[0] += 0.2
+    ok = 0
+    for _ in range(25):          # 同一瞬间 25 次：应被 burst 挡住
+        try:
+            r2.check("burst")
+            ok += 1
+        except ApiError:
+            pass
+    check("同一秒内 25 次突发 -> 仅放行 burst 个", ok == 20)
+finally:
+    security.time.monotonic = _real_monotonic
+
 print(f"\n结果：{PASS} 通过 / {FAIL} 失败\n")
 sys.exit(1 if FAIL else 0)

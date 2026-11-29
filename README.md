@@ -15,8 +15,10 @@
 - **安全**：API Key 鉴权、幂等键、限流、回调 URL SSRF 防护与 HMAC 签名、文件魔数检测、来源 IP 白名单
 - **持久化**：SQLite 任务库、事件记录、用量统计、上传文件与扫描文件保留策略
 - **App 在线更新**：APK 内置在镜像中，提供版本查询与下载接口，App 自动提示更新并校验 SHA-256
+- **墨水长期监控**：常驻线程定时读取四色墨水箱真实余量，按日耗推算剩余天数，低墨/临界/骤降自动推送（Webhook 或邮件）
 
 详细需求见 [`docs/需求说明_V1.2.md`](docs/需求说明_V1.2.md)。
+设备接口的完整实测清单见 [`docs/打印机接口能力清单.md`](docs/打印机接口能力清单.md)。
 
 ## 目录结构
 
@@ -28,8 +30,14 @@
 ├── store.py                  # SQLite 持久化、幂等、状态机、重启恢复
 ├── printer.py                # CUPS 能力探测、参数映射、打印执行
 ├── worker.py                 # FIFO 单并发队列、回调投递
-├── security.py               # 文件名净化、魔数检测、SSRF 防护、限流
+├── security.py               # 文件名净化、魔数检测、SSRF 防护、分层鉴权、限流
+├── ipp.py                    # 标准库直连 IPP，查询设备状态与原因
+├── ledm.py                   # 解析 HP LEDM XML：墨量、状态、纸张、用量、固件
+├── inkmonitor.py             # 墨水常驻监控：采样、趋势、分级告警、通知
+├── web/index.html            # Web 管理界面（纯静态，密钥走请求头）
 ├── client.py                 # 调用端示例脚本
+├── tools/probe_printer.py    # 打印机接口探测工具
+├── tests/                    # 安全、墨水监控、端到端验证脚本
 ├── Dockerfile                # amd64/arm64 兼容镜像
 ├── entrypoint.sh             # 启动 CUPS 并注册打印机
 ├── docker-compose.yml        # NAS 部署配置（需要修改）
@@ -48,6 +56,7 @@
 │   ├── gradle/wrapper/          # Gradle 8.7
 │   └── README.md                # APK 构建与使用说明
 ├── docs/
+│   ├── 打印机接口能力清单.md     # 设备接口实测清单（哪些能调、哪些不开放）
 │   ├── 需求说明_V1.2.md
 │   └── 需求说明_V1.1.md
 └── README.md
@@ -326,7 +335,82 @@ curl -H 'X-Forwarded-For: 8.8.8.8' -H 'X-API-Key: 你的密钥' http://NAS:28090
 
 ---
 
-## 五、Android 客户端 App
+## 五、墨水监控与低墨通知
+
+HP Smart Tank 750 的四个墨水箱（C/M/Y/K）在 `/DevMgmt/ConsumableConfigDyn.xml` 中各自有独立百分比，服务内置常驻线程定期采样，**不需要打开 HP Smart**。设备接口的完整实测结论见 [`docs/打印机接口能力清单.md`](docs/打印机接口能力清单.md)。
+
+### 5.1 开启与调参
+
+`docker-compose.yml` 已带默认值，按需改：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `INK_MONITOR_ENABLED` | `true` | 关闭后仍可手动调用采样接口 |
+| `INK_POLL_MINUTES` | `30` | 采样周期。过低会频繁唤醒打印机（省电模式下更费电） |
+| `INK_LOW_THRESHOLD` | `20` | 低墨提示阈值（%） |
+| `INK_CRITICAL_THRESHOLD` | `5` | 临界告警阈值（%） |
+| `INK_FORECAST_DAYS` | `10` | 按日耗推算剩余不足 N 天时预警，`0` 关闭 |
+| `INK_ALERT_COOLDOWN_HOURS` | `12` | 同色同级通知冷却，防刷屏 |
+| `INK_SAMPLE_RETENTION_DAYS` | `180` | 采样保留天数 |
+
+启停容器后在日志里应看到：
+
+```
+[INK] 墨水监控已启动：每 30 分钟采样，低墨 20% / 临界 5%
+```
+
+### 5.2 配置通知渠道
+
+**Webhook（推荐，支持 8 种）**：填 `NOTIFY_WEBHOOK_URL` 并设置 `NOTIFY_WEBHOOK_TYPE`：
+
+| 类型 | 值 | URL 示例 |
+| --- | --- | --- |
+| 企业微信群机器人 | `wecom` | `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx` |
+| 钉钉群机器人 | `dingtalk` | `https://oapi.dingtalk.com/robot/send?access_token=xxx` |
+| 飞书群机器人 | `feishu` | `https://open.feishu.cn/open-apis/bot/v2/hook/xxx` |
+| Server酱 | `serverchan` | `https://sctapi.ftqq.com/xxx.send` |
+| Bark（iOS） | `bark` | `https://api.day.app/你的key` |
+| ntfy | `ntfy` | `https://ntfy.sh/你的主题` |
+| Telegram | `telegram` | `https://api.telegram.org/bot<token>/sendMessage`，另需 `NOTIFY_TELEGRAM_CHAT_ID` |
+| 自定义 | `generic` | 你的接收端，POST JSON `{title,text,level,source,at}` |
+
+**邮件（可选）**：`NOTIFY_EMAIL_ENABLED=true` 并填 `NOTIFY_EMAIL_HOST/PORT/USER/PASSWORD/TO`（QQ 邮箱用授权码，465 + SSL）。
+
+改完执行 `docker compose up -d --force-recreate`，先发一条测试：
+
+```bash
+curl -X POST -H 'X-API-Key: 你的密钥' http://NAS的IP:28090/api/notify/test
+# {"webhook":{"ok":true,"detail":"HTTP 200"},"delivered":true}
+```
+
+### 5.3 接口
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/ink` | 四色当前余量 + 日耗速率 + 剩余天数 + 页面估算 |
+| `GET /api/ink/history?hours=168&label=K` | 采样序列，供画趋势图 |
+| `GET /api/monitor/status` | 监控开关、阈值、上次采样、最近 20 条告警 |
+| `POST /api/monitor/poll` | 立即采样一次（不等周期） |
+| `POST /api/notify/test` | 发送测试通知，验证渠道配置 |
+
+示例输出：
+
+```json
+{
+  "available": true,
+  "min_percent": 100,
+  "tanks": [
+    {"label": "C", "name": "青色", "percent": 100, "rate_per_day": 0.4, "days_left": 250},
+    {"label": "K", "name": "黑色", "percent": 100, "rate_per_day": 0.9, "days_left": 111}
+  ]
+}
+```
+
+> 说明：墨量百分比来自水箱水位测量，粒度为整数百分点，可能长时间不变后突然跳变。日耗速率因此采用 30 天窗口估算，并在检测到补墨（回升 ≥5 点）时自动重置计算区间。
+
+---
+
+## 六、Android 客户端 App
 
 工程内置 `android/` 目录，是一个原生 Android App（Java + HttpURLConnection，零第三方依赖），可直接调用上面部署好的打印服务。
 
@@ -356,7 +440,7 @@ Web 管理页（`/?key=你的密钥`）顶部也有「下载 APK」按钮。
 
 ---
 
-## 六、常见问题
+## 七、常见问题
 
 **Q：Actions 构建失败，提示 `denied: permission denied for package`**
 A：仓库 Settings → Actions → General → Workflow permissions，勾选 "Read and write permissions"。

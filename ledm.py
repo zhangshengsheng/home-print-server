@@ -137,48 +137,124 @@ _INK_META = {
     "Y": ("黄色", "#eab308"),
 }
 
+# 加墨顺序（数据显示顺序）
+_INK_ORDER = {"C": 0, "M": 1, "Y": 2, "K": 3, "CMY": 4}
+
+
+def _consumable_entry(fields: dict) -> dict:
+    label = (fields.get("ConsumableLabelCode") or "").upper()
+    pct = fields.get("ConsumablePercentageLevelRemaining")
+    try:
+        percent = int(float(pct)) if pct is not None else None
+    except (ValueError, TypeError):
+        percent = None
+    # 百分比可能是 0-1 的比例，也可能是 0-100；按 0-1 归一化后再判断
+    if percent is not None and 0 < percent <= 1 and pct and "." in str(pct):
+        percent = round(percent * 100)
+    name, color = _INK_META.get(label, (label or "耗材", "#64748b"))
+    try:
+        station = int(fields.get("ConsumableStation") or -1)
+    except (ValueError, TypeError):
+        station = -1
+    return {
+        "label": label or None,
+        "name": name,
+        "color": color,
+        "percent": percent,
+        "kind": fields.get("ConsumableTypeEnum"),
+        "station": station,
+        "cartridge": fields.get("ConsumableSelectibilityNumber"),
+        "family": fields.get("ConsumableFamilyName"),
+        "state": fields.get("ConsumableState"),
+        "life_state": fields.get("ConsumableLifeState"),
+        "measured_state": fields.get("MeasuredQuantityState"),
+        "refilled": str(fields.get("IsRefilled", "")).lower() == "true",
+        "brand": fields.get("Brand"),
+    }
+
 
 def get_consumables() -> dict:
-    """墨盒余量。返回 {"available":bool, "items":[...], "min_percent":int|None}"""
+    """耗材余量。
+
+    HP Smart Tank 系列会同时上报两类耗材：
+      - inkTank：真正的四个墨水箱（C/M/Y/K），这是"墨水余量"的权威来源
+      - inkCartridge：打印头组件（含少量内置墨水），不是水箱余量
+
+    早期版本只认 inkCartridge，会把打印头寿命误当墨量，此处已修正。
+    """
     root = _root("ConsumableConfigDyn")
     if root is None:
-        return {"available": False, "items": []}
+        return {"available": False, "items": [], "tanks": [], "printheads": []}
 
-    items = []
+    tanks, printheads = [], []
     for info in _find_all(root, "ConsumableInfo"):
         fields = {}
         for child in info.iter():
             key = _local(child.tag)
             if child.text and child.text.strip():
                 fields.setdefault(key, child.text.strip())
-        if fields.get("ConsumableTypeEnum") not in (None, "inkCartridge"):
-            continue
         if fields.get("ConsumableReplaceabilityType") not in (None, "userReplaceable"):
             continue
-        label = (fields.get("ConsumableLabelCode") or "").upper()
-        pct = fields.get("ConsumablePercentageLevelRemaining")
-        try:
-            percent = int(float(pct)) if pct is not None else None
-        except ValueError:
-            percent = None
-        name, color = _INK_META.get(label, (label or "耗材", "#64748b"))
-        items.append({
-            "label": label or None,
-            "name": name,
-            "color": color,
-            "percent": percent,
-            "cartridge": fields.get("ConsumableSelectibilityNumber"),
-            "state": fields.get("ConsumableState"),
-            "measured_state": fields.get("MeasuredQuantityState"),
-            "refilled": str(fields.get("IsRefilled", "")).lower() == "true",
-            "brand": fields.get("Brand"),
-        })
+        kind = fields.get("ConsumableTypeEnum")
+        entry = _consumable_entry(fields)
+        if kind == "inkTank":
+            tanks.append(entry)
+        elif kind == "inkCartridge":
+            printheads.append(entry)
+        elif entry["label"]:
+            tanks.append(entry)  # 类型缺失时按墨水箱处理，避免丢数据
 
+    tanks.sort(key=lambda x: (_INK_ORDER.get(x["label"] or "", 9), x["station"]))
+    printheads.sort(key=lambda x: x["station"])
+
+    # 对外展示优先用墨水箱；无墨水箱的机型回退到打印头读数
+    items = tanks or printheads
     percents = [i["percent"] for i in items if i["percent"] is not None]
     return {
         "available": bool(items),
         "items": items,
+        "tanks": tanks,
+        "printheads": printheads,
         "min_percent": min(percents) if percents else None,
+        "source": "inkTank" if tanks else ("inkCartridge" if printheads else None),
+    }
+
+
+def get_media() -> dict:
+    """进纸盒与纸张状态（MediaHandlingDyn）。
+
+    MediaState 取值：present / empty / unknown —— 缺纸可以直接判定。
+    """
+    root = _root("MediaHandlingDyn")
+    if root is None:
+        return {"available": False, "trays": []}
+
+    trays = []
+    for node in _find_all(root, "InputTray"):
+        fields = {}
+        for child in node.iter():
+            if _local(child.tag) == "MediaSettingsBySizeCategory":
+                continue
+            key = _local(child.tag)
+            if child.text and child.text.strip():
+                fields.setdefault(key, child.text.strip())
+        trays.append({
+            "id": fields.get("InputBin") or f"Tray{len(trays) + 1}",
+            "tray_state": fields.get("TrayState"),
+            "media_state": fields.get("MediaState"),
+            "size": fields.get("MediaSizeName"),
+            "type": fields.get("MediaType"),
+            "plex": fields.get("Plex"),
+            "location": fields.get("InputTrayLocation"),
+        })
+
+    present = [t for t in trays if (t.get("media_state") or "").lower() == "present"]
+    empty = [t for t in trays if (t.get("media_state") or "").lower() == "empty"]
+    return {
+        "available": bool(trays),
+        "trays": trays,
+        "has_paper": True if present else (False if empty else None),
+        "num_input_trays": len(trays),
     }
 
 
@@ -257,4 +333,5 @@ def collect() -> dict:
         "consumables": get_consumables(),
         "device": get_device_info(),
         "usage": get_usage(),
+        "media": get_media(),
     }

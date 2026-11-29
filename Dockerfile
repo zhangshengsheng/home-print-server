@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY config.py errors.py security.py store.py ipp.py ledm.py printer.py worker.py app.py entrypoint.sh ./
+COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py printer.py worker.py app.py entrypoint.sh ./
 COPY web/ ./web/
 COPY apk/ ./apk/
 RUN chmod +x entrypoint.sh
