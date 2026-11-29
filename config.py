@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 
 
 def env(name: str, default: str) -> str:
@@ -157,6 +157,9 @@ INK_OFFLINE_ALERT_AFTER = env_int("INK_OFFLINE_ALERT_AFTER", 3)
 # 支持类型：generic / wecom（企业微信机器人）/ dingtalk / feishu / serverchan / bark / ntfy / telegram
 NOTIFY_WEBHOOK_URL = env("NOTIFY_WEBHOOK_URL", "").strip()
 NOTIFY_WEBHOOK_TYPE = env("NOTIFY_WEBHOOK_TYPE", "generic").strip().lower()
+# 钉钉机器人「加签」密钥：钉钉后台勾选加签后会给出 SEC 开头的 secret。
+# 留空表示按普通 Webhook 发送（未开启加签的机器人）；填写后自动对每次请求签名。
+NOTIFY_WEBHOOK_SECRET = env("NOTIFY_WEBHOOK_SECRET", "").strip()
 # telegram 需要 chat_id；bark 直接把 token 放在 URL 里即可
 NOTIFY_TELEGRAM_CHAT_ID = env("NOTIFY_TELEGRAM_CHAT_ID", "").strip()
 NOTIFY_TIMEOUT_SECONDS = env_int("NOTIFY_TIMEOUT_SECONDS", 10)

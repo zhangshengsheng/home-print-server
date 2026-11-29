@@ -14,6 +14,9 @@
 
 设计原则：监控失败绝不影响打印主流程；无设备读数时只记录不可用，不编造百分比。
 """
+import base64
+import hashlib
+import hmac
 import json
 import smtplib
 import sqlite3
@@ -285,23 +288,41 @@ def _http_post(url: str, payload: dict | None = None, data: bytes | None = None,
     return False, last
 
 
-def webhook_config() -> tuple[str, str]:
-    """当前生效的 Webhook 地址与渠道类型（设置页优先）。"""
+def webhook_config() -> tuple[str, str, str]:
+    """当前生效的 Webhook 地址、渠道类型与加签密钥（设置页优先）。"""
     url = str(_s("notify", "webhook_url", "") or config.NOTIFY_WEBHOOK_URL or "").strip()
     kind = str(_s("notify", "webhook_type", "") or config.NOTIFY_WEBHOOK_TYPE or "generic").strip().lower()
-    return url, kind
+    secret = str(_s("notify", "webhook_secret", "") or config.NOTIFY_WEBHOOK_SECRET or "").strip()
+    return url, kind, secret
+
+
+def signed_dingtalk_url(url: str, secret: str) -> str:
+    """钉钉机器人加签：sign = urlencode(base64(hmac_sha256(secret, timestamp + '\\n' + secret)))。
+
+    钉钉要求 timestamp 与服务器时间相差不超过 1 小时，因此每次发送都重新生成。
+    未配置 secret 时原样返回，兼容未开启加签的机器人。
+    """
+    if not secret:
+        return url
+    timestamp = str(int(time.time() * 1000))
+    text = f"{timestamp}\n{secret}"
+    digest = hmac.new(secret.encode("utf-8"), text.encode("utf-8"), hashlib.sha256).digest()
+    sign = urllib.parse.quote_plus(base64.b64encode(digest).decode("ascii"))
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}timestamp={timestamp}&sign={sign}"
 
 
 def send_webhook(title: str, text: str, level: str = "info") -> tuple[bool, str]:
     """按配置的渠道类型发送。未配置时返回 (False, '未配置')。"""
-    url, kind = webhook_config()
+    url, kind, secret = webhook_config()
     if not url:
         return False, "未配置 Webhook 地址（可在设置页填写）"
     try:
         if kind in ("wecom", "weixin"):
             return _http_post(url, {"msgtype": "text", "text": {"content": f"{title}\n{text}"}})
         if kind == "dingtalk":
-            return _http_post(url, {"msgtype": "text", "text": {"content": f"{title}\n{text}"}})
+            return _http_post(signed_dingtalk_url(url, secret),
+                              {"msgtype": "text", "text": {"content": f"{title}\n{text}"}})
         if kind == "feishu":
             return _http_post(url, {"msg_type": "text", "content": {"text": f"{title}\n{text}"}})
         if kind == "serverchan":
@@ -530,6 +551,7 @@ class InkMonitor:
         }
 
     def status(self) -> dict:
+        _url, _kind, _secret = webhook_config()
         return {
             "enabled": _enabled(),
             "interval_minutes": _interval(),
@@ -540,7 +562,8 @@ class InkMonitor:
                 "sudden_drop": _sudden(),
             },
             "channels": {
-                "webhook": webhook_config()[1] if webhook_config()[0] else None,
+                "webhook": _kind if _url else None,
+                "dingtalk_signed": bool(_url and _kind == "dingtalk" and _secret),
                 "email": bool(config.NOTIFY_EMAIL_ENABLED and config.NOTIFY_EMAIL_HOST),
             },
             "last_poll_at": self.last_poll_at,

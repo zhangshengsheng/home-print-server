@@ -51,6 +51,7 @@ def defaults() -> dict:
         "notify": {
             "webhook_type": config.NOTIFY_WEBHOOK_TYPE or "generic",
             "webhook_url": config.NOTIFY_WEBHOOK_URL or "",
+            "webhook_secret": config.NOTIFY_WEBHOOK_SECRET or "",
         },
     }
 
@@ -169,6 +170,11 @@ def _clean(patch: dict, current: dict) -> dict:
             if url and not url.startswith(("http://", "https://")):
                 raise ValueError("Webhook 地址必须以 http:// 或 https:// 开头")
             group["webhook_url"] = url
+        if "webhook_secret" in src:
+            secret = str(src["webhook_secret"] or "").strip()
+            if len(secret) > 256:
+                raise ValueError("加签密钥过长")
+            group["webhook_secret"] = secret
         if group:
             clean["notify"] = group
 
@@ -242,6 +248,15 @@ def mask_url(url: str) -> str:
     return f"{head}…{tail}" if tail else head + "…"
 
 
+def mask_secret(value: str) -> str:
+    """加签密钥只回显末尾 4 位，避免明文落在前端。"""
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "*" * len(value)
+    return "*" * 8 + value[-4:]
+
+
 def _modified_at() -> str | None:
     if not _PATH.exists():
         return None
@@ -253,8 +268,11 @@ def public() -> dict:
     data = load()
     notify = dict(data["notify"])
     url = notify.pop("webhook_url", "")
+    secret = notify.pop("webhook_secret", "")
     notify["webhook_url_set"] = bool(url)
     notify["webhook_url_masked"] = mask_url(url)
+    notify["webhook_secret_set"] = bool(secret)
+    notify["webhook_secret_masked"] = mask_secret(secret)
     view = dict(data)
     view["notify"] = notify
     return {

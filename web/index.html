@@ -156,8 +156,11 @@
   .file-info .icon{width:16px;height:16px;color:var(--accent)}
   .file-info b{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
   .options{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
-  .options-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .options-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
   .options-head h4{font-size:13px;margin:0;color:#3c4a5e}
+  .opt-note{font-size:11px;font-weight:400;color:#8b97a8;margin-left:6px}
+  .opt-head-right{display:flex;align-items:center;gap:10px;min-width:0}
+  .opt-head-right .hint{white-space:nowrap}
   .form-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
   .form-grid label{margin:0}
   .form-grid label.full{grid-column:1/-1}
@@ -412,7 +415,7 @@
         <div class="card-head">
           <div>
             <h3>新建打印</h3>
-            <p>选择内容，设置选项，提交到家里的打印机</p>
+            <p>选择内容，设置选项，提交到家里的打印机；选项改动会自动保存为默认值</p>
           </div>
           <span class="hint">异步任务</span>
         </div>
@@ -451,8 +454,11 @@
 
         <div class="options">
           <div class="options-head">
-            <h4>打印选项</h4>
-            <button id="toggleOptions" class="link-btn" type="button">收起</button>
+            <h4>打印选项<span class="opt-note">改动后自动保存为默认值，App 与 API 同步生效</span></h4>
+            <div class="opt-head-right">
+              <span id="defMsg" class="hint"></span>
+              <button id="toggleOptions" class="link-btn" type="button">收起</button>
+            </div>
           </div>
           <div id="optionsBody" class="options-body">
             <div class="form-grid">
@@ -585,39 +591,8 @@
     </div>
 
     <section class="settings-section">
-      <h4>打印默认值</h4>
-      <p class="desc">新建打印时预填的参数。选「设备默认」表示不显式指定，由打印机自行决定。</p>
-      <div class="form-grid">
-        <label>份数<input id="s_copies" type="number" min="1" max="50" value="1"></label>
-        <label>颜色
-          <select id="s_color">
-            <option value="color">彩色</option>
-            <option value="monochrome">黑白</option>
-            <option value="">设备默认</option>
-          </select>
-        </label>
-        <label>纸张
-          <select id="s_media">
-            <option value="A4">A4</option>
-            <option value="A5">A5</option>
-            <option value="B5">B5</option>
-            <option value="Letter">Letter</option>
-            <option value="">设备默认</option>
-          </select>
-        </label>
-        <label>单双面
-          <select id="s_duplex">
-            <option value="none">单面</option>
-            <option value="long_edge">长边双面</option>
-            <option value="short_edge">短边双面</option>
-            <option value="">设备默认</option>
-          </select>
-        </label>
-      </div>
-    </section>
-
-    <section class="settings-section">
       <h4>文件与备份</h4>
+      <p class="desc">打印默认值（份数 / 颜色 / 纸张 / 单双面）已移到首页「新建打印 → 打印选项」，改动即自动保存。</p>
       <p class="desc">提交打印的文件会在 NAS 上留一份副本，方便重打和留档。上传临时目录仍只保留 24 小时，备份按下方天数保留。</p>
       <label class="switch">
         <span>保存打印文件副本<small>关闭后不再归档新文件，已有的仍按保留期清理</small></span>
@@ -652,7 +627,7 @@
 
     <section class="settings-section">
       <h4>通知</h4>
-      <p class="desc">支持企业微信、钉钉、飞书机器人等 Webhook。地址属于敏感信息，保存后只回显掩码。</p>
+      <p class="desc">支持企业微信、钉钉、飞书机器人等 Webhook。若钉钉机器人开启了「加签」，请把 SEC 开头的密钥填在下方，服务会自动签名；地址与密钥均只回显掩码。</p>
       <div class="form-grid">
         <label>渠道
           <select id="s_wh_type">
@@ -667,6 +642,7 @@
           </select>
         </label>
         <label>Webhook 地址<input id="s_wh_url" type="text" placeholder="https://…"></label>
+        <label class="full">钉钉加签密钥（可选）<input id="s_wh_secret" type="password" autocomplete="off" placeholder="SEC…（未开启加签请留空）"></label>
       </div>
       <button id="s_test_notify" class="btn btn-ghost" type="button" style="margin-top:10px">发送测试通知</button>
     </section>
@@ -1594,12 +1570,8 @@
 
   function fillSettingsForm(data) {
     const s = (data && data.settings) || {};
-    const p = s.print || {}, f = s.files || {}, m = s.monitor || {}, n = s.notify || {};
+    const f = s.files || {}, m = s.monitor || {}, n = s.notify || {};
     const meta = (data && data.meta) || {};
-    $("s_copies").value = p.copies != null ? p.copies : 1;
-    $("s_color").value = p.color_mode != null ? p.color_mode : "color";
-    $("s_media").value = p.media_size != null ? p.media_size : "A4";
-    $("s_duplex").value = p.duplex != null ? p.duplex : "none";
     $("s_archive").checked = !!f.archive_enabled;
     $("s_keep").value = f.keep_days != null ? f.keep_days : 365;
     $("s_mon_on").checked = !!m.enabled;
@@ -1612,6 +1584,10 @@
     $("s_wh_url").placeholder = n.webhook_url_set
       ? "已配置（" + (n.webhook_url_masked || "") + "），留空表示不修改"
       : "https://…";
+    $("s_wh_secret").value = "";
+    $("s_wh_secret").placeholder = n.webhook_secret_set
+      ? "已配置（" + (n.webhook_secret_masked || "") + "），留空表示不修改"
+      : "SEC…（未开启加签请留空）";
     $("s_ver").textContent = meta.version ? "V" + meta.version : "—";
     $("s_path").textContent = meta.path || "—";
     $("s_upload").textContent = meta.max_upload_mb ? meta.max_upload_mb + " MB / 次" : "—";
@@ -1624,6 +1600,40 @@
     $("color").value = p.color_mode || "";
     $("media").value = p.media_size || "";
     $("duplex").value = p.duplex || "";
+  }
+
+  function setDefMsg(message, kind) {
+    const el = $("defMsg");
+    el.textContent = message || "";
+    el.className = "hint" + (kind === "err" ? " err" : "");
+  }
+
+  // 首页「打印选项」即默认值本体：改动后自动写回服务端，App 与 API 下次调用即生效。
+  let defSaveTimer = null;
+  function schedulePrintDefaults() {
+    setDefMsg("待保存…", "");
+    clearTimeout(defSaveTimer);
+    defSaveTimer = setTimeout(savePrintDefaults, 500);
+  }
+
+  async function savePrintDefaults() {
+    const payload = {
+      print: {
+        copies: Math.min(50, Math.max(1, Number($("copies").value) || 1)),
+        color_mode: $("color").value,
+        media_size: $("media").value,
+        duplex: $("duplex").value,
+      },
+    };
+    setDefMsg("保存中…", "");
+    try {
+      const data = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
+      state.settings = data.settings || null;
+      setDefMsg("已保存为默认", "ok");
+    } catch (err) {
+      setDefMsg("保存失败", "err");
+      toast("打印默认值保存失败：" + friendlyError(err), "err");
+    }
   }
 
   async function loadSettings() {
@@ -1641,12 +1651,6 @@
 
   async function saveSettings() {
     const payload = {
-      print: {
-        copies: Number($("s_copies").value) || 1,
-        color_mode: $("s_color").value,
-        media_size: $("s_media").value,
-        duplex: $("s_duplex").value,
-      },
       files: {
         archive_enabled: $("s_archive").checked,
         keep_days: Number($("s_keep").value) || 365,
@@ -1662,6 +1666,8 @@
     };
     const url = $("s_wh_url").value.trim();
     if (url) payload.notify.webhook_url = url;
+    const secret = $("s_wh_secret").value.trim();
+    if (secret) payload.notify.webhook_secret = secret;
 
     $("s_save").disabled = true;
     setSMsg("正在保存…", "");
@@ -1670,7 +1676,7 @@
       state.settings = data.settings || null;
       fillSettingsForm(data);
       applyPrintDefaults(data);
-      setSMsg("已保存，打印默认值已同步到本页。", "ok");
+      setSMsg("已保存。打印默认值在首页「打印选项」中修改后自动保存。", "ok");
       toast("设置已保存", "ok");
       loadBackups();
     } catch (err) {
@@ -1826,6 +1832,11 @@
       const body = $("optionsBody");
       const hidden = body.classList.toggle("hidden");
       $("toggleOptions").textContent = hidden ? "展开" : "收起";
+    });
+
+    // 首页打印选项 = 打印默认值，改动即保存
+    ["copies", "color", "media", "duplex"].forEach((id) => {
+      $(id).addEventListener("change", schedulePrintDefaults);
     });
 
     $("submit").addEventListener("click", submitPrint);

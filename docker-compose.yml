@@ -90,9 +90,13 @@ services:
       NOTIFY_WEBHOOK_TYPE: "generic"
       # 留空=不发送；填了才会真正推送。例：
       #   企业微信机器人 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx
+      #   钉钉机器人     https://oapi.dingtalk.com/robot/send?access_token=xxx
       #   ntfy          https://ntfy.sh/你的主题
       #   Bark          https://api.day.app/你的key
       NOTIFY_WEBHOOK_URL: ""
+      # 钉钉机器人勾选「加签」后生成的 SEC 开头密钥。填了会自动带 timestamp/sign 签名；
+      # 未开启加签请留空。更喜欢在网页「设置 → 通知」里填写也可（存在 data/settings.json，不写进本文件）。
+      NOTIFY_WEBHOOK_SECRET: ""
 
       # ---- 通知渠道：邮件（可选）----
       NOTIFY_EMAIL_ENABLED: "false"

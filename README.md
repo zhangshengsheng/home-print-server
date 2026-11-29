@@ -16,7 +16,7 @@
 - **持久化**：SQLite 任务库、事件记录、用量统计、上传文件与扫描文件保留策略
 - **App 在线更新**：APK 内置在镜像中，提供版本查询与下载接口，App 自动提示更新并校验 SHA-256
 - **墨水长期监控**：常驻线程定时读取四色墨水箱真实余量，按日耗推算剩余天数，低墨/临界/骤降自动推送（Webhook 或邮件）
-- **设置中心**：打印默认值（份数/彩色/A4/单面）、备份保留期、低墨阈值、通知渠道在网页或 App 里改，Web/App/API 共用一套（存 `data/settings.json`）
+- **设置中心**：备份保留期、低墨阈值、通知渠道在网页设置里改；打印默认值（份数/彩色/A4/单面）直接改首页「打印选项」即自动保存。Web/App/API 共用一套（存 `data/settings.json`）
 - **文件备份**：每份打印文件默认在 NAS 留档 365 天，可按任务号检索、下载、删除，避免「打完就没了」
 
 详细需求见 [`docs/需求说明_V1.2.md`](docs/需求说明_V1.2.md)。
@@ -377,6 +377,8 @@ HP Smart Tank 750 的四个墨水箱（C/M/Y/K）在 `/DevMgmt/ConsumableConfigD
 | ntfy | `ntfy` | `https://ntfy.sh/你的主题` |
 | Telegram | `telegram` | `https://api.telegram.org/bot<token>/sendMessage`，另需 `NOTIFY_TELEGRAM_CHAT_ID` |
 | 自定义 | `generic` | 你的接收端，POST JSON `{title,text,level,source,at}` |
+
+> **钉钉加签**：若机器人在钉钉后台勾选了「加签」，把 `SEC` 开头的密钥填到网页「设置 → 通知 → 钉钉加签密钥」（或环境变量 `NOTIFY_WEBHOOK_SECRET`）。服务会在每次推送时按 `timestamp + "\n" + secret` 做 HMAC-SHA256 并 URL 编码生成 `sign`，无需额外依赖。密钥只回显掩码，留空表示不修改；未开启加签的机器人保持原样发送。
 
 **邮件（可选）**：`NOTIFY_EMAIL_ENABLED=true` 并填 `NOTIFY_EMAIL_HOST/PORT/USER/PASSWORD/TO`（QQ 邮箱用授权码，465 + SSL）。
 
