@@ -15,9 +15,9 @@ services:
 
     environment:
       # 【必改】访问密钥，建议用 openssl rand -hex 24 生成
-      API_KEY: "REDACTED"
+      API_KEY: ""              # 必填：自己生成一个强密钥（如 openssl rand -hex 16）
       # 密钥轮换期间可临时保留旧密钥，为空表示不启用
-      API_KEY_PREVIOUS: "REDACTED"
+      API_KEY_PREVIOUS: ""     # 可选：换密钥时的旧密钥，用于平滑过渡
       # V1.1 兼容：是否允许 ?key= 传密钥；公网建议设为 false
       ALLOW_QUERY_KEY: "false"
 

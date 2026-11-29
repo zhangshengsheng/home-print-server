@@ -7,9 +7,10 @@ import android.content.SharedPreferences;
  * 本地配置：服务地址、密钥、默认打印机，存于 SharedPreferences。
  *
  * V1.7 起支持「远程 / 本地」两套地址：
- * - 远程：公网反代域名，在家外面用（默认 http://print.example.com）
- * - 本地：局域网直连 NAS，在家用，速度快且不绕公网（默认 http://192.0.2.160:28090）
+ * - 远程：公网地址 / 内网穿透地址，在家外面用
+ * - 本地：局域网直连 NAS，在家用，速度快且不绕公网
  * 当前只激活其中一个，切换时不需要重新填地址。
+ * V1.12 起不再内置任何默认地址，两条地址都由用户在设置中自行填写。
  */
 public class Config {
     private static final String PREF = "homeprint";
@@ -20,23 +21,20 @@ public class Config {
     private static final String K_KEY = "api_key";
     private static final String K_PRINTER = "printer";
     private static final String K_ADDR_REV = "addr_rev";
-    /** 地址默认值修订号：v1.9 起两条地址都带宿主机端口 28090，老配置自动跟着换。 */
-    private static final int ADDR_REV = 3;
+    /**
+     * 地址默认值修订号：
+     * v1.9=3 两条地址带宿主机端口；v1.12=4 移除内置默认地址。
+     * 升级到 4 时清空历史存档的地址（可能带有旧版内置值），要求用户重新填写。
+     */
+    private static final int ADDR_REV = 4;
 
     public static final String MODE_REMOTE = "remote";
     public static final String MODE_LOCAL = "local";
 
-    /** 默认远程地址（公网域名 + 宿主机端口） */
-    public static final String DEFAULT_REMOTE = "http://print.example.com:28090";
-    /** 默认本地地址（飞牛域名 + 宿主机端口，在家直连 NAS） */
-    public static final String DEFAULT_LOCAL = "http://nas.example.com:28090";
-    /** 历史版本写过的默认值，仅用于迁移判断；用户自己改过的不动。 */
-    private static final String[] LEGACY_REMOTE = {
-            "http://print.example.com", ""
-    };
-    private static final String[] LEGACY_LOCAL = {
-            "http://nas.example.com", "http://192.0.2.160:28090", ""
-    };
+    /** 默认远程地址：不内置，需用户自行填写 */
+    public static final String DEFAULT_REMOTE = "";
+    /** 默认本地地址：不内置，需用户自行填写 */
+    public static final String DEFAULT_LOCAL = "";
 
     private final SharedPreferences pref;
 
@@ -71,29 +69,19 @@ public class Config {
                 .apply();
     }
 
-    /** 老配置里的默认值统一升级为带端口的新默认值；用户自己填的地址不覆盖。 */
+    /**
+     * v1.12（rev 4）起不再内置默认地址：历史存档的地址可能带有旧版内置值，
+     * 一律清空，由用户在设置中重新填写；自己填过的地址同样需要重填一次。
+     */
     private void migrateAddressDefaults() {
         if (pref.getInt(K_ADDR_REV, 0) >= ADDR_REV) {
             return;
         }
-        String remote = normalize(pref.getString(K_REMOTE, ""));
-        String local = normalize(pref.getString(K_LOCAL, ""));
-        if (matchesAny(remote, LEGACY_REMOTE)) {
-            pref.edit().putString(K_REMOTE, DEFAULT_REMOTE).apply();
-        }
-        if (matchesAny(local, LEGACY_LOCAL)) {
-            pref.edit().putString(K_LOCAL, DEFAULT_LOCAL).apply();
-        }
-        pref.edit().putInt(K_ADDR_REV, ADDR_REV).apply();
-    }
-
-    private static boolean matchesAny(String value, String[] candidates) {
-        for (String c : candidates) {
-            if (c.equals(value)) {
-                return true;
-            }
-        }
-        return false;
+        pref.edit()
+                .putString(K_REMOTE, DEFAULT_REMOTE)
+                .putString(K_LOCAL, DEFAULT_LOCAL)
+                .putInt(K_ADDR_REV, ADDR_REV)
+                .apply();
     }
 
     public String getMode() {
