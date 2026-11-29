@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 
 def env(name: str, default: str) -> str:

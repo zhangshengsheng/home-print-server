@@ -51,7 +51,7 @@ log = lambda msg: print(f"[API] {msg}", flush=True)
 INDEX_HTML = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>家庭远程打印 V1.2</title>
+<title>家庭远程打印 V1.3</title>
 <style>
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;background:#f5f6f8;color:#1f2329;margin:0;padding:24px}
@@ -68,7 +68,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
 th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
 .badge{display:inline-block;padding:2px 7px;border-radius:10px;background:#eef2ff;color:#3730a3}
 </style></head><body><div class="wrap">
-<h1>家庭远程打印 <span class="badge">V1.2</span></h1>
+<h1>家庭远程打印 <span class="badge">V1.3</span></h1>
 <div class="sub">任务异步执行 · 提交后请通过任务 ID 查询状态</div>
 <label>API Key</label><input id="key" type="password" placeholder="输入访问密钥">
 <div id="apkbox" style="background:#eff6ff;border:1px solid #dbeafe;border-radius:8px;padding:10px 12px;margin-top:12px;font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -125,7 +125,7 @@ loadJobs();loadApk();setInterval(loadJobs,15000);
 
 # ----------------------------- 请求处理 -----------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HomePrint/1.2"
+    server_version = "HomePrint/1.3"
 
     def log_message(self, fmt, *args):
         log("%s - %s" % (self.address_string(), fmt % args))
