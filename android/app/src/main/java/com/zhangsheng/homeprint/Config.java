@@ -10,7 +10,8 @@ import android.content.SharedPreferences;
  * - 远程：公网地址 / 内网穿透地址，在家外面用
  * - 本地：局域网直连 NAS，在家用，速度快且不绕公网
  * 当前只激活其中一个，切换时不需要重新填地址。
- * V1.12 起不再内置任何默认地址，两条地址都由用户在设置中自行填写。
+ * V1.12 起不再内置任何默认地址，两条地址都由用户在设置中自行填写；
+ * V1.13 起升级不会清空已保存的地址。
  */
 public class Config {
     private static final String PREF = "homeprint";
@@ -23,10 +24,10 @@ public class Config {
     private static final String K_ADDR_REV = "addr_rev";
     /**
      * 地址默认值修订号：
-     * v1.9=3 两条地址带宿主机端口；v1.12=4 移除内置默认地址。
-     * 升级到 4 时清空历史存档的地址（可能带有旧版内置值），要求用户重新填写。
+     * v1.9=3 两条地址带宿主机端口；v1.12=4 移除内置默认地址（新安装需自行填写）；
+     * v1.13=5 起升级不再清空已保存的地址，仅更新标记。
      */
-    private static final int ADDR_REV = 4;
+    private static final int ADDR_REV = 5;
 
     public static final String MODE_REMOTE = "remote";
     public static final String MODE_LOCAL = "local";
@@ -70,18 +71,14 @@ public class Config {
     }
 
     /**
-     * v1.12（rev 4）起不再内置默认地址：历史存档的地址可能带有旧版内置值，
-     * 一律清空，由用户在设置中重新填写；自己填过的地址同样需要重填一次。
+     * v1.13 起升级不再清空已保存的地址：用户填过的远程/本地地址原样保留，
+     * 仅新安装（无任何存档）时需要在设置中自行填写。
      */
     private void migrateAddressDefaults() {
         if (pref.getInt(K_ADDR_REV, 0) >= ADDR_REV) {
             return;
         }
-        pref.edit()
-                .putString(K_REMOTE, DEFAULT_REMOTE)
-                .putString(K_LOCAL, DEFAULT_LOCAL)
-                .putInt(K_ADDR_REV, ADDR_REV)
-                .apply();
+        pref.edit().putInt(K_ADDR_REV, ADDR_REV).apply();
     }
 
     public String getMode() {
