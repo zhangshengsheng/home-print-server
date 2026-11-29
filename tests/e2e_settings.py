@@ -167,10 +167,27 @@ def main():
             check("单面参数被保留", (detail.get("params") or {}).get("duplex") == "none",
                   detail.get("params"))
 
+        print("=== 页码范围参数下发（回归） ===")
+        # 最小可解析 PDF（1 页），页码范围仅对文件类型生效
+        pdf_b64 = ("JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgNTk1IDg0Ml0+PmVuZG9iagp0cmFpbGVyPDwvUm9vdCAxIDAgUj4+CiUlRU9G")
+        st, job = call("/api/print", "POST", {"type": "file", "filename": "range.pdf",
+                                              "content": pdf_b64, "page_ranges": "1-3,5,8"})
+        check("带 page_ranges 文件提交成功", st == 202, (st, job))
+        if st == 202:
+            st, detail = call("/api/jobs/" + job["job_id"])
+            check("页码范围参数被保留", (detail.get("params") or {}).get("page_ranges") == "1-3,5,8",
+                  detail.get("params"))
+        st, bad = call("/api/print", "POST", {"type": "file", "filename": "bad.pdf",
+                                              "content": pdf_b64, "page_ranges": "abc"})
+        check("非法页码范围被拒", st == 400, (st, bad))
+        st, bad2 = call("/api/print", "POST", {"type": "text", "content": "文字不该带页码",
+                                               "encoding": "raw", "page_ranges": "1-2"})
+        check("文字类型带页码被拒", st == 400, (st, bad2))
+
         print("=== 首页含设置入口 ===")
         html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
             f"http://127.0.0.1:{PORT}/", timeout=10).read().decode()
-        for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups"):
+        for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups", "pagerange"):
             check(f"首页含 {kw}", kw in html)
 
         print(f"\n结果：{PASS} 通过 / {FAIL} 失败")

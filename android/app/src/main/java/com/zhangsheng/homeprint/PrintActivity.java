@@ -30,7 +30,7 @@ public class PrintActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ApiClient api;
     private Spinner spType, spDuplex, spColor, spPaper;
-    private EditText etText, etCopies, etRaw;
+    private EditText etText, etCopies, etRaw, etPageRange;
     private LinearLayout fileArea;
     private TextView tvFile, tvResult;
     private CheckBox cbFallback;
@@ -49,10 +49,12 @@ public class PrintActivity extends Activity {
         etText = findViewById(R.id.et_text);
         etCopies = findViewById(R.id.et_copies);
         etRaw = findViewById(R.id.et_raw);
+        etPageRange = findViewById(R.id.et_page_range);
         fileArea = findViewById(R.id.file_area);
         tvFile = findViewById(R.id.tv_file);
         tvResult = findViewById(R.id.tv_result);
         cbFallback = findViewById(R.id.cb_fallback);
+        etPageRange.setVisibility(View.GONE); // 默认"文字"类型，页码范围不可用
 
         spType.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -61,6 +63,8 @@ public class PrintActivity extends Activity {
                 etText.setVisibility(pos == 0 ? View.VISIBLE : View.GONE);
                 fileArea.setVisibility(pos == 1 || pos == 2 ? View.VISIBLE : View.GONE);
                 etRaw.setVisibility(pos == 3 ? View.VISIBLE : View.GONE);
+                // 页码范围仅对单文件打印有效（批量/文字/RAW 无统一页概念）
+                etPageRange.setVisibility(pos == 1 ? View.VISIBLE : View.GONE);
                 if (pos == 2) {
                     ((TextView) findViewById(R.id.btn_pick_file)).setText("选择多个 PDF");
                 } else {
@@ -197,11 +201,19 @@ public class PrintActivity extends Activity {
                 body.put("encoding", "raw");
                 body.put("job_name", "Android 文字打印");
                 break;
-            case 1: // 文件
+            case 1: { // 文件
                 body.put("type", "file");
                 body.put("content", readBase64(pickedUri));
                 body.put("filename", displayName(pickedUri));
+                String range = etPageRange.getText().toString().replaceAll("\\s", "");
+                if (!range.isEmpty()) {
+                    if (!range.matches("[0-9,\\-]+")) {
+                        throw new IllegalArgumentException("页码范围格式无效，请用数字、逗号和连字符，如 1-3,5,8");
+                    }
+                    body.put("page_ranges", range);
+                }
                 break;
+            }
             case 2: // 批量
                 JSONArray files = new JSONArray();
                 JSONObject one = new JSONObject();
