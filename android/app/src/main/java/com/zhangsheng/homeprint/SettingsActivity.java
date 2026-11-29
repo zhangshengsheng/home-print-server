@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -12,22 +13,26 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 /**
- * 设置页：连接信息（本机保存）+ 打印默认值与备份策略（保存到服务端，Web/App/API 共用）。
+ * 设置页：连接信息（本机保存，远程 / 本地双地址）+ 打印默认值与备份策略（保存到服务端）。
  */
 public class SettingsActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ApiClient api;
-    private EditText etUrl, etKey, etPrinter, etCopies, etKeep;
+    private EditText etRemote, etLocal, etKey, etPrinter, etCopies, etKeep;
     private EditText etWebhookUrl, etWebhookSecret;
     private Spinner spColor, spDuplex, spPaper, spWebhookType;
-    private TextView tvResult;
+    private TextView tvResult, tvModeHint;
+    private Button btnModeRemote, btnModeLocal;
+    /** 当前选中的模式；点按钮即时切换，保存时写入。 */
+    private String mode = Config.MODE_REMOTE;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
         api = new ApiClient(this);
-        etUrl = findViewById(R.id.et_url);
+        etRemote = findViewById(R.id.et_url_remote);
+        etLocal = findViewById(R.id.et_url_local);
         etKey = findViewById(R.id.et_key);
         etPrinter = findViewById(R.id.et_printer);
         etCopies = findViewById(R.id.et_copies);
@@ -39,23 +44,59 @@ public class SettingsActivity extends Activity {
         etWebhookUrl = findViewById(R.id.et_webhook_url);
         etWebhookSecret = findViewById(R.id.et_webhook_secret);
         tvResult = findViewById(R.id.tv_result);
+        tvModeHint = findViewById(R.id.tv_mode_hint);
+        btnModeRemote = findViewById(R.id.btn_mode_remote);
+        btnModeLocal = findViewById(R.id.btn_mode_local);
 
         Config c = api.getConfig();
-        etUrl.setText(c.getUrl());
+        mode = c.getMode();
+        etRemote.setText(c.getRemoteUrl());
+        etLocal.setText(c.getLocalUrl());
         etKey.setText(c.getKey());
         etPrinter.setText(c.getPrinter());
         etCopies.setText("1");
         etKeep.setText("365");
 
+        btnModeRemote.setOnClickListener(v -> switchMode(Config.MODE_REMOTE));
+        btnModeLocal.setOnClickListener(v -> switchMode(Config.MODE_LOCAL));
         findViewById(R.id.btn_save).setOnClickListener(v -> saveAll());
         findViewById(R.id.btn_test).setOnClickListener(v -> testConnection());
         findViewById(R.id.btn_test_notify).setOnClickListener(v -> testNotify());
+        applyModeUi();
         loadServerSettings();
+    }
+
+    /** 切换远程/本地：立刻写入本机配置，返回后打印即走新地址。 */
+    private void switchMode(String next) {
+        if (next.equals(mode)) {
+            return;
+        }
+        mode = next;
+        api.getConfig().setMode(next);
+        applyModeUi();
+        String label = Config.MODE_LOCAL.equals(next)
+                ? getString(R.string.mode_local) : getString(R.string.mode_remote);
+        Toast.makeText(this, getString(R.string.mode_switched, label), Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyModeUi() {
+        boolean remote = Config.MODE_REMOTE.equals(mode);
+        btnModeRemote.setBackgroundResource(remote ? R.drawable.bg_btn_secondary : R.drawable.bg_btn_ghost);
+        btnModeLocal.setBackgroundResource(remote ? R.drawable.bg_btn_ghost : R.drawable.bg_btn_secondary);
+        btnModeRemote.setTextColor(getColor(remote ? R.color.brand : R.color.text));
+        btnModeLocal.setTextColor(getColor(remote ? R.color.text : R.color.brand));
+        if (tvModeHint != null) {
+            String label = getString(remote ? R.string.mode_remote : R.string.mode_local);
+            String url = Config.normalize((remote ? etRemote : etLocal).getText().toString());
+            tvModeHint.setText(getString(R.string.mode_using, label, url));
+        }
     }
 
     /** 读取服务端设置，回填打印默认值；失败不阻断本地连接配置。 */
     private void loadServerSettings() {
-        if (!api.getConfig().isConfigured()) return;
+        if (!api.getConfig().isConfigured()) {
+            return;
+        }
         new Thread(() -> {
             try {
                 JSONObject root = new JSONObject(api.request("/api/settings", "GET", null));
@@ -91,15 +132,33 @@ public class SettingsActivity extends Activity {
         }).start();
     }
 
-    private void saveAll() {
-        String url = etUrl.getText().toString().trim();
+    /** 校验并保存本机连接信息（两个地址都允许留空，但当前模式不能为空）。 */
+    private boolean saveConnection() {
+        String remote = Config.normalize(etRemote.getText().toString());
+        String local = Config.normalize(etLocal.getText().toString());
         String key = etKey.getText().toString().trim();
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            Toast.makeText(this, "地址需以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show();
-            return;
+        for (String u : new String[]{remote, local}) {
+            if (!u.isEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) {
+                Toast.makeText(this, "地址需以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show();
+                return false;
+            }
+        }
+        String active = Config.MODE_LOCAL.equals(mode) ? local : remote;
+        if (active.isEmpty()) {
+            Toast.makeText(this, Config.MODE_LOCAL.equals(mode)
+                    ? "请填写本地地址，或切到远程" : "请填写远程地址，或切到本地", Toast.LENGTH_SHORT).show();
+            return false;
         }
         if (key.isEmpty()) {
             Toast.makeText(this, "请输入 API 密钥", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        api.getConfig().save(remote, local, mode, key, etPrinter.getText().toString());
+        return true;
+    }
+
+    private void saveAll() {
+        if (!saveConnection()) {
             return;
         }
         int copies;
@@ -119,8 +178,8 @@ public class SettingsActivity extends Activity {
             Toast.makeText(this, "保留天数需在 1–3650 之间", Toast.LENGTH_SHORT).show();
             return;
         }
-        api.getConfig().save(url, key, etPrinter.getText().toString());
         Toast.makeText(this, "连接信息已保存", Toast.LENGTH_SHORT).show();
+        applyModeUi();
 
         final int fCopies = copies;
         final int fKeep = keep;
@@ -187,21 +246,19 @@ public class SettingsActivity extends Activity {
     }
 
     private void testConnection() {
-        String url = etUrl.getText().toString().trim();
-        String key = etKey.getText().toString().trim();
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            Toast.makeText(this, "请先填写正确地址", Toast.LENGTH_SHORT).show();
+        if (!saveConnection()) {
             return;
         }
-        api.getConfig().save(url, key, etPrinter.getText().toString());
-        tvResult.setText("正在测试…");
+        applyModeUi();
+        String label = getString(Config.MODE_LOCAL.equals(mode) ? R.string.mode_local : R.string.mode_remote);
+        tvResult.setText("正在通过" + label + "地址测试…");
         new Thread(() -> {
             try {
                 String r = api.request("/health", "GET", null);
                 JSONObject o = new JSONObject(r);
-                main.post(() -> tvResult.setText("连接成功：" + o.toString()));
+                main.post(() -> tvResult.setText("连接成功（" + label + "）：" + o.toString()));
             } catch (Exception e) {
-                main.post(() -> tvResult.setText("连接失败：" + e.getMessage()));
+                main.post(() -> tvResult.setText("连接失败（" + label + "）：" + e.getMessage()));
             }
         }).start();
     }
@@ -222,6 +279,14 @@ public class SettingsActivity extends Activity {
         if (pos < 0 || pos >= values.length) return fallback;
         String v = values[pos];
         return v == null || v.isEmpty() ? fallback : v;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (tvModeHint != null) {
+            applyModeUi();
+        }
     }
 
     @Override

@@ -501,13 +501,96 @@ Web 首页直接访问 `http://NAS的IP:28090`（公网访问时在页面里填 
 
 只改 Web / 服务端而不动 App 时，跳过第 1、2 步的版本号与 CHANGELOG，其余相同；这种提交不会触发 APK 构建，只有一次镜像构建。
 
-**手机配置**：App 里填服务地址（如 `http://192.0.2.10:28090` 或公网地址）和 API 密钥，与 `docker-compose.yml` 一致。手机和 NAS 需网络互通。
+**手机配置**：App 里分别填远程地址（公网域名）与本地地址（局域网 / 飞牛域名）以及 API 密钥，密钥与 `docker-compose.yml` 的 `API_KEY` 一致。默认值为 `http://print.example.com` 与 `http://nas.example.com`，端口不同就直接写成 `http://nas.example.com:28090`。手机与 NAS 需网络互通；主页顶部胶囊可随时切换两条地址。
 
 详细构建方式与排错见 [`android/README.md`](android/README.md)。
 
 ---
 
-## 八、常见问题
+## 八、远程 / 本地双地址与更新链路（V1.6.6 / App v1.7）
+
+### 8.1 两条地址，一套服务
+
+同一个服务通常有两种访问路径，手机在外面和在家里应该走不同的那条：
+
+| 场景 | 地址示例 | 特点 |
+| --- | --- | --- |
+| 远程（公网） | `http://print.example.com` | 走公网反代 / 端口映射，任何网络都能用，但绕外网、受上传带宽限制 |
+| 本地（局域网） | `http://nas.example.com` | 飞牛域名解析到内网 IP，在家直连 NAS，速度快、不消耗公网流量 |
+
+App v1.7 起在「设置 → 连接」里分别保存这两条地址，并用分段按钮选择**当前使用**哪条：
+
+- 主页品牌区右上角的「远程 / 本地」胶囊可直接切换，切换后立即重连，不用进设置；
+- 主页连接检测失败时，会自动尝试另一条地址；成功就顺手切过去（例如回家后公网反代还没生效）；
+- 「测试连接」会明确显示这次用的是远程还是本地，避免误判；
+- 老版本只存过一个地址，升级后按是否内网 IP（`192.168.` / `10.` / `172.16-31` / `localhost`）自动归位，不会丢配置。
+
+### 8.2 GitHub 编译完，Docker 怎么知道
+
+**镜像不会自我更新。** GitHub Actions 只是把新镜像推到了 `ghcr.io`，NAS 上正在跑的容器仍是旧镜像 —— 这就是「网页版本号一直不变」的根本原因。判断与更新靠三步：
+
+1. **镜像里烧入了构建号**：CI 构建时把提交 SHA 与构建时间写进 `BUILD_SHA` / `BUILD_TIME` 环境变量。
+2. **网页能查**：首页侧栏「服务端」卡片显示当前版本与构建号，点「检查更新」会对比 GitHub `main` 的最新提交：
+   - 一致 → 「已是最新」；
+   - 有新提交 → 亮「有更新」角标并给出要执行的命令。
+3. **手动拉取**：在 NAS 的项目目录执行
+
+```bash
+docker compose pull
+docker compose up -d --force-recreate   # --force-recreate 不能省，否则可能仍跑旧镜像
+docker image prune -f                   # 可选，清理旧层
+```
+
+对应接口（需 API Key）：
+
+```bash
+curl -H 'X-API-Key: 你的密钥' http://NAS的IP:28090/api/server/info
+# {"version":"1.6.6","build":{"sha":"...","sha_short":"1f38dc4","time":"..."},"apk":{...},"update":{...}}
+
+curl -H 'X-API-Key: 你的密钥' 'http://NAS的IP:28090/api/server/check-update?refresh=1'
+# {"checked":true,"update_available":true,"local_sha_short":"1f38dc4",
+#  "remote_sha_short":"a1b2c3d","pull_commands":["docker compose pull", ...]}
+```
+
+NAS 不能直连外网时，检查接口会返回 `checked:false, reason:"network"` 而不是报错——这不影响使用，直接执行上面的 `pull` 即可。结果缓存 5 分钟，避免反复点触发 GitHub 限流。
+
+### 8.3 想让 NAS 自动跟随最新镜像（可选）
+
+手动 `pull` 之外，可以加一个 watchtower 常驻容器，定时检查并重建：
+
+```yaml
+  watchtower:
+    image: containrrr/watchtower
+    container_name: watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      # 只盯打印服务，别的容器不动
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_POLL_INTERVAL: "3600"   # 每小时检查一次
+    # 需在 print-server 服务上加 labels: [com.centurylinklabs.watchtower.enable=true]
+```
+
+代价是容器可能在你打印时重启，所以默认不启用；推荐「网页看到有更新 → 自己挑时间 pull」。
+
+### 8.4 APK 怎么更新
+
+APK 的更新链路和镜像绑在一起，因为安装包是**打进镜像**的：
+
+1. 改 `android/` 下的代码，`versionCode` +1、`versionName` 递增，更新 `apk/CHANGELOG.md`；
+2. `git push` → 「构建 Android APK」构建并把新 APK 写回 `apk/home-print.apk` + `apk/manifest.json` → 自动触发镜像二次构建；
+3. NAS 上 `docker compose pull && docker compose up -d --force-recreate`；
+4. 此时才有「新版可用」：
+   - **App**：冷启动或点主页「应用更新」→ 对比 `/api/app/version?current=<本机 versionCode>`，有新版本弹窗，点「立即更新」下载并校验 SHA-256 后调起系统安装器；
+   - **网页**：侧栏「Android 客户端」卡片亮「有新版本」角标，点「下载」拿最新 APK（下载后角标清除）。
+
+也就是说：**只 push 不 pull，App 永远收不到新版本提示**，因为提示读的是镜像里的 `manifest.json`。
+
+---
+
+## 九、常见问题
 
 **Q：Actions 构建失败，提示 `denied: permission denied for package`**
 A：仓库 Settings → Actions → General → Workflow permissions，勾选 "Read and write permissions"。

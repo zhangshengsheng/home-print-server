@@ -184,12 +184,28 @@ def main():
                                                "encoding": "raw", "page_ranges": "1-2"})
         check("文字类型带页码被拒", st == 400, (st, bad2))
 
+        print("=== 服务端版本与更新检查 ===")
+        st, health = call("/health")
+        check("/health 带版本号", st == 200 and bool(health.get("version")), health)
+        st, info = call("/api/server/info")
+        check("/api/server/info 返回 200", st == 200, st)
+        check("返回服务端版本", bool(info.get("version")), info)
+        check("返回构建信息结构", isinstance(info.get("build"), dict), info.get("build"))
+        check("返回内置 APK 版本", info.get("apk", {}).get("available") is True, info.get("apk"))
+        check("返回拉取命令", "docker compose pull" in info.get("update", {}).get("pull_commands", []),
+              info.get("update"))
+        # 测试环境没注入 BUILD_SHA，应优雅降级而不是报错
+        st, upd = call("/api/server/check-update")
+        check("无构建号时检查接口仍返回 200", st == 200, st)
+        check("无构建号时给出原因", upd.get("checked") is False and upd.get("reason") == "no_build_sha", upd)
+
         print("=== 首页含设置入口 ===")
         html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
             f"http://127.0.0.1:{PORT}/", timeout=10).read().decode()
         for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups",
                    "pagerange", "previewBtn", "previewRow", "PARAM_VALUES", "formatParamValue",
-                   "apkBadge", "APK_VERSION_KEY", "writeSeenApkCode", "setInterval(loadApk"):
+                   "apkBadge", "APK_VERSION_KEY", "writeSeenApkCode", "setInterval(loadApk",
+                   "srvCard", "loadServerInfo", "checkServerUpdate"):
             check(f"首页含 {kw}", kw in html)
         # 参数值中文映射：none 应显示为单面
         check("单双面 none 显示为中文单面", 'none: "单面"' in html)

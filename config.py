@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.6.5"
+VERSION = "1.6.6"
 
 
 def env(name: str, default: str) -> str:
@@ -180,3 +180,16 @@ ALLOWED_SUFFIXES = {
     ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff",
     ".ps", ".pcl", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
 }
+
+# ---------------- 构建标识与镜像更新检查（V1.6.6）----------------
+# 镜像构建时由 CI 注入：BUILD_SHA=提交号、BUILD_TIME=构建时间（ISO8601）。
+# 容器跑起来后这两个值只读，用来判断「镜像是不是最新」。
+BUILD_SHA = env("BUILD_SHA", "").strip()
+BUILD_TIME = env("BUILD_TIME", "").strip()
+IMAGE_REF = env("IMAGE_REF", "ghcr.io/zhangshengsheng/home-print-server:latest").strip()
+# 检查更新时对比的仓库与分支（公开仓库无需 token；私有仓库传 GITHUB_TOKEN）
+GITHUB_REPO = env("GITHUB_REPO", "zhangshengsheng/home-print-server").strip()
+GITHUB_BRANCH = env("GITHUB_BRANCH", "main").strip()
+GITHUB_TOKEN = env("GITHUB_TOKEN", "").strip()
+# 更新检查结果缓存秒数，避免网页反复点导致 GitHub 限流
+UPDATE_CHECK_TTL = env_int("UPDATE_CHECK_TTL", 300)

@@ -12,11 +12,14 @@ import base64
 import binascii
 import hmac
 import json
+import platform
 import re
 import secrets
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -66,6 +69,9 @@ login_guard = security.LoginGuard(config.AUTH_FAIL_LIMIT,
 STARTED_AT = time.monotonic()
 _scan_capabilities: dict = {"probed_at": None, "protocols": {}, "note": "尚未探测"}
 _scan_lock = threading.Lock()
+# 镜像更新检查结果缓存：(时间戳, 数据)，避免网页反复点击触发 GitHub 限流
+_update_cache: dict = {"at": 0.0, "data": None}
+_update_lock = threading.Lock()
 
 log = lambda msg: print(f"[API] {msg}", flush=True)
 
@@ -320,6 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/health":
                 return self._send(200, {
                     "status": "ok",
+                    "version": config.VERSION,
                     "components": {"api": "ok", "database": "ok", "scheduler": "ok"},
                 })
             # 首页是不含密钥的静态表单，放行；密钥只在 API 请求头中传递，
@@ -334,6 +341,12 @@ class Handler(BaseHTTPRequestHandler):
 
             if method == "GET" and path == "/api/system/status":
                 return self._send(200, self._system_status())
+            # ---- 服务端版本与镜像更新（V1.6.6）----
+            if method == "GET" and path == "/api/server/info":
+                return self._send(200, self._server_info())
+            if method == "GET" and path == "/api/server/check-update":
+                return self._send(200, self._server_update_check(
+                    refresh="refresh=1" in query))
             if method == "GET" and path == "/api/app/version":
                 return self._send(200, self._app_version(query))
             if method == "GET" and path == "/api/app/download":
@@ -830,6 +843,107 @@ class Handler(BaseHTTPRequestHandler):
             "scan_probe_at": _scan_capabilities.get("probed_at"),
             "archive": archive.stats(settings.get("files", "keep_days", 365)),
         }
+
+    # ---------------------- 版本与镜像更新（V1.6.6） ----------------------
+    @staticmethod
+    def _pull_commands() -> list:
+        """更新镜像的标准命令，网页与 App 都直接展示这几条。"""
+        return [
+            "docker compose pull",
+            "docker compose up -d --force-recreate",
+        ]
+
+    def _server_info(self) -> dict:
+        apk: dict = {"available": False}
+        try:
+            path, manifest = self._apk_path()
+            apk = {
+                "available": True,
+                "version_code": int(manifest.get("version_code", 0) or 0),
+                "version_name": str(manifest.get("version_name", "")),
+                "size": path.stat().st_size,
+            }
+        except (ApiError, ValueError, TypeError):
+            pass
+        sha = config.BUILD_SHA
+        return {
+            "version": config.VERSION,
+            "build": {"sha": sha, "sha_short": sha[:7], "time": config.BUILD_TIME},
+            "image": config.IMAGE_REF,
+            "python": platform.python_version(),
+            "uptime_seconds": int(time.monotonic() - STARTED_AT),
+            "apk": apk,
+            "update": {
+                "enabled": bool(sha) and bool(re.fullmatch(r"[\w.-]+/[\w.-]+", config.GITHUB_REPO)),
+                "repo": config.GITHUB_REPO,
+                "branch": config.GITHUB_BRANCH,
+                "pull_commands": self._pull_commands(),
+            },
+        }
+
+    def _server_update_check(self, refresh: bool = False) -> dict:
+        """用镜像内烧入的提交号对比 GitHub 分支最新提交，判断是否需要重新 pull 镜像。
+
+        镜像不会自我更新：GitHub 构建完成只代表 registry 里的 latest 变了，
+        NAS 上的容器仍是旧镜像，必须 pull + up -d --force-recreate 才会换。
+        """
+        local_sha = config.BUILD_SHA
+        base = {
+            "local_sha": local_sha,
+            "local_sha_short": local_sha[:7],
+            "image": config.IMAGE_REF,
+            "pull_commands": self._pull_commands(),
+        }
+        if not local_sha:
+            return {**base, "checked": False, "reason": "no_build_sha",
+                    "message": "当前镜像未注入构建号（本地构建或旧镜像），无法比对提交；"
+                               "直接执行下面的拉取命令即可。"}
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", config.GITHUB_REPO):
+            return {**base, "checked": False, "reason": "bad_repo",
+                    "message": "GITHUB_REPO 配置不合法"}
+
+        now = time.time()
+        with _update_lock:
+            cached = _update_cache["data"]
+            if cached and not refresh and now - _update_cache["at"] < config.UPDATE_CHECK_TTL:
+                return cached
+
+        url = f"https://api.github.com/repos/{config.GITHUB_REPO}/commits/{config.GITHUB_BRANCH}"
+        headers = {"User-Agent": "home-print-server", "Accept": "application/vnd.github+json"}
+        if config.GITHUB_TOKEN:
+            headers["Authorization"] = "Bearer " + config.GITHUB_TOKEN
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            # 显式禁用代理：NAS 上残留的 http_proxy 会导致请求卡住
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception as exc:
+            return {**base, "checked": False, "reason": "network",
+                    "message": "无法访问 GitHub（NAS 可能不能直连外网）：" + str(exc)[:120]}
+
+        remote_sha = str(data.get("sha", ""))
+        commit = data.get("commit") or {}
+        same = bool(remote_sha) and remote_sha[:12] == local_sha[:12]
+        result = {
+            **base,
+            "checked": True,
+            "remote_sha": remote_sha,
+            "remote_sha_short": remote_sha[:7],
+            "remote_message": (commit.get("message") or "").splitlines()[0][:160],
+            "remote_date": ((commit.get("committer") or {}).get("date") or ""),
+            "html_url": data.get("html_url", ""),
+            "compare_url": (f"https://github.com/{config.GITHUB_REPO}/compare/"
+                            f"{local_sha[:12]}...{remote_sha[:12]}") if remote_sha else "",
+            "update_available": not same,
+            "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "message": "已是最新提交，镜像与 GitHub main 一致。" if same
+                       else "GitHub main 已有新提交，重新 pull 镜像即可更新服务端（含内置 APK）。",
+        }
+        with _update_lock:
+            _update_cache["at"] = now
+            _update_cache["data"] = result
+        return result
 
     def _ink_history(self, hours: int, label: str = "") -> dict:
         """返回指定时间窗内的墨量采样序列，供前端画趋势图。"""

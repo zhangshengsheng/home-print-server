@@ -15,6 +15,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
+# 构建标识：由 GitHub Actions 传入提交号与构建时间，容器内可用 /api/server/info 查看
+ARG BUILD_SHA=""
+ARG BUILD_TIME=""
+ENV BUILD_SHA=${BUILD_SHA} \
+    BUILD_TIME=${BUILD_TIME} \
+    IMAGE_REF="ghcr.io/zhangshengsheng/home-print-server:latest"
+
 WORKDIR /app
 COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py settings.py archive.py printer.py worker.py app.py entrypoint.sh ./
 COPY web/ ./web/

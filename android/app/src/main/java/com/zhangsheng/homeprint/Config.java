@@ -3,23 +3,96 @@ package com.zhangsheng.homeprint;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/** 本地配置：服务地址、密钥、默认打印机，存于 SharedPreferences */
+/**
+ * 本地配置：服务地址、密钥、默认打印机，存于 SharedPreferences。
+ *
+ * V1.7 起支持「远程 / 本地」两套地址：
+ * - 远程：公网反代域名，在家外面用（默认 http://print.example.com）
+ * - 本地：局域网 / 飞牛域名，在家用，速度快且不绕公网（默认 http://nas.example.com）
+ * 当前只激活其中一个，切换时不需要重新填地址。
+ */
 public class Config {
     private static final String PREF = "homeprint";
-    private static final String K_URL = "server_url";
+    private static final String K_MODE = "mode";
+    private static final String K_REMOTE = "remote_url";
+    private static final String K_LOCAL = "local_url";
+    private static final String K_URL_LEGACY = "server_url";
     private static final String K_KEY = "api_key";
     private static final String K_PRINTER = "printer";
+
+    public static final String MODE_REMOTE = "remote";
+    public static final String MODE_LOCAL = "local";
+
+    /** 默认远程地址（公网反向代理） */
+    public static final String DEFAULT_REMOTE = "http://print.example.com";
+    /** 默认本地地址（局域网 / 飞牛 DDNS 域名） */
+    public static final String DEFAULT_LOCAL = "http://nas.example.com";
 
     private final SharedPreferences pref;
 
     public Config(Context ctx) {
         pref = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        migrate();
     }
 
+    /** 老版本只存了单个 server_url：按是否内网地址归入本地/远程，只迁移一次。 */
+    private void migrate() {
+        if (pref.contains(K_REMOTE) || pref.contains(K_LOCAL)) {
+            return;
+        }
+        String legacy = normalize(pref.getString(K_URL_LEGACY, ""));
+        String remote = DEFAULT_REMOTE;
+        String local = DEFAULT_LOCAL;
+        String mode = MODE_REMOTE;
+        if (!legacy.isEmpty()) {
+            if (isPrivateHost(legacy)) {
+                local = legacy;
+                mode = MODE_LOCAL;
+            } else {
+                remote = legacy;
+                mode = MODE_REMOTE;
+            }
+        }
+        pref.edit()
+                .putString(K_REMOTE, remote)
+                .putString(K_LOCAL, local)
+                .putString(K_MODE, mode)
+                .apply();
+    }
+
+    public String getMode() {
+        String m = pref.getString(K_MODE, MODE_REMOTE);
+        return MODE_LOCAL.equals(m) ? MODE_LOCAL : MODE_REMOTE;
+    }
+
+    public void setMode(String mode) {
+        pref.edit().putString(K_MODE, MODE_LOCAL.equals(mode) ? MODE_LOCAL : MODE_REMOTE).apply();
+    }
+
+    public String getRemoteUrl() {
+        return normalize(pref.getString(K_REMOTE, DEFAULT_REMOTE));
+    }
+
+    public String getLocalUrl() {
+        return normalize(pref.getString(K_LOCAL, DEFAULT_LOCAL));
+    }
+
+    /** 当前激活的地址；若该项为空则回退到另一项，避免切换后完全不可用。 */
     public String getUrl() {
-        String u = pref.getString(K_URL, "").trim();
-        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        return u;
+        String active = MODE_LOCAL.equals(getMode()) ? getLocalUrl() : getRemoteUrl();
+        if (!active.isEmpty()) {
+            return active;
+        }
+        return MODE_LOCAL.equals(getMode()) ? getRemoteUrl() : getLocalUrl();
+    }
+
+    /** 另一套地址，用于失败时自动探测。 */
+    public String getOtherUrl() {
+        return MODE_LOCAL.equals(getMode()) ? getRemoteUrl() : getLocalUrl();
+    }
+
+    public String otherMode() {
+        return MODE_LOCAL.equals(getMode()) ? MODE_REMOTE : MODE_LOCAL;
     }
 
     public String getKey() {
@@ -34,11 +107,58 @@ public class Config {
         return !getUrl().isEmpty() && !getKey().isEmpty();
     }
 
-    public void save(String url, String key, String printer) {
+    public void save(String remoteUrl, String localUrl, String mode, String key, String printer) {
         pref.edit()
-                .putString(K_URL, url.trim())
+                .putString(K_REMOTE, normalize(remoteUrl))
+                .putString(K_LOCAL, normalize(localUrl))
+                .putString(K_MODE, MODE_LOCAL.equals(mode) ? MODE_LOCAL : MODE_REMOTE)
                 .putString(K_KEY, key.trim())
                 .putString(K_PRINTER, printer.trim())
                 .apply();
+    }
+
+    /** 去掉首尾空白与结尾斜杠，避免拼出 //api/... */
+    public static String normalize(String url) {
+        if (url == null) {
+            return "";
+        }
+        String u = url.trim();
+        while (u.endsWith("/")) {
+            u = u.substring(0, u.length() - 1);
+        }
+        return u;
+    }
+
+    /** 粗略判断是否内网地址：192.168/10./127./localhost/172.16-31。 */
+    public static boolean isPrivateHost(String url) {
+        String u = normalize(url).toLowerCase();
+        int idx = u.indexOf("://");
+        String host = idx >= 0 ? u.substring(idx + 3) : u;
+        int slash = host.indexOf('/');
+        if (slash >= 0) {
+            host = host.substring(0, slash);
+        }
+        int colon = host.lastIndexOf(':');
+        if (colon > 0) {
+            host = host.substring(0, colon);
+        }
+        if (host.equals("localhost") || host.startsWith("127.")) {
+            return true;
+        }
+        if (host.startsWith("192.168.") || host.startsWith("10.")) {
+            return true;
+        }
+        if (host.startsWith("172.")) {
+            String[] parts = host.split("\\.");
+            if (parts.length > 1) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    return second >= 16 && second <= 31;
+                } catch (NumberFormatException ignored) {
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 }

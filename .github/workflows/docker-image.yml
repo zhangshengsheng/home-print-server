@@ -37,6 +37,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: 生成构建时间
+        run: echo "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: 生成镜像标签
         id: meta
         uses: docker/metadata-action@v5
@@ -55,5 +58,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # 把提交号与构建时间烧进镜像，容器内 /api/server/info 可查，
+          # 网页「检查镜像更新」用它对比 GitHub main 的最新提交
+          build-args: |
+            BUILD_SHA=${{ github.sha }}
+            BUILD_TIME=${{ env.BUILD_TIME }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
