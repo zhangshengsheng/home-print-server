@@ -1,9 +1,9 @@
 {
-  "version_code": 5,
-  "version_name": "1.4",
-  "changelog": "- 打印页新增「页码范围」：单文件打印可指定只打某几页，如 `1-3,5,8`（文字/批量/RAW 打印不适用）",
+  "version_code": 6,
+  "version_name": "1.5",
+  "changelog": "- 新增「文件备份」页：查看已归档的打印文件、统计占用、预览（PDF/图片）与删除\n- 设备页新增「墨水趋势」：最近 7 天各色墨量档位折线与监控状态、告警\n- 设置页新增「低墨通知」：渠道、Webhook 地址、钉钉加签密钥，支持一键发送测试通知\n- Web 任务详情参数改为中文显示（如「单双面: 单面」不再显示 `none`），文件打印支持预览按钮",
   "apk_file": "home-print.apk",
   "published_at": "2026-11-29",
-  "sha256": "13eee46be4d5a334c91a918aa395c4164f372cefda09bc8e29fc61fc44524fe1",
-  "size": 53197
+  "sha256": "d63b12def77150dafa87bb82440f5fe5f125f162c7decc095372fcf9539f2208",
+  "size": 66439
 }
