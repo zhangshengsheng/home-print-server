@@ -12,6 +12,7 @@
 - **打印参数**：份数、双面（单面/长边/短边）、颜色（彩色/黑白）、纸张（A4/A5/Letter/B5）、不支持参数自动回退
 - **任务管理**：列出最近 30 个任务、查看详情与事件链、取消排队任务
 - **设备面板**：打印机列表、墨量/纸张状态、近 30 天用量、队列状态
+- **在线更新**：启动后自动检查服务端内置 APK 版本，发现新版本弹窗提示，一键下载校验并安装
 
 ## 构建 APK
 
@@ -19,10 +20,12 @@
 
 推送到 `main` 分支后，仓库 **Actions** 页会出现「构建 Android APK」任务。完成后：
 
-- 在本次运行的 **Artifacts** 区下载 `home-print-apk`，解压得到 `家庭打印-v1.0.apk`
+- 在本次运行的 **Artifacts** 区下载 `home-print-apk`，解压得到 `家庭打印-v<版本号>.apk`
 - 手机浏览器打开该 Artifact 下载链接，或传到手机后点击安装
 
-Artifact 保留 30 天。若打 tag（如 `git tag v1.0 && git push --tags`），APK 还会自动附到对应 Release。
+构建成功后，工作流还会自动把 APK 写回仓库 `apk/home-print.apk`，并更新 `apk/manifest.json`（版本号、更新说明、SHA-256、大小）。这一提交会触发 Docker 镜像重新构建，**新镜像启动后 App 就能检测到更新**。
+
+Artifact 保留 30 天。若打 tag（如 `git tag v1.1 && git push --tags`），APK 还会自动附到对应 Release。
 
 > Debug 版 APK 使用系统默认签名，可直接安装；如需上架或长期分发，再换成正式签名。
 
@@ -47,6 +50,16 @@ gradlew.bat assembleDebug    # Windows
 3. 点「测试连接」，看到 `{"status":"ok"}` 即配置成功。
 4. 回到主界面即可打印、查任务、看设备状态。
 
+## 发布新版本（让用户收到更新提示）
+
+1. 修改 `android/app/build.gradle` 的 `versionCode`（必须递增）和 `versionName`
+2. 在 `apk/CHANGELOG.md` 顶部按 `## v<versionName>` 格式写更新说明
+3. `git add . && git commit -m "feat: ..." && git push`
+4. 等「构建 Android APK」跑完，它会自动更新内置 APK 和版本清单，再触发镜像重建
+5. NAS 上 `docker compose pull && docker compose up -d` 更新服务
+
+老版本 App 打开后会自动弹出「发现新版本 vX.X」，点击「立即更新」即从服务端下载安装。安装时 Android 8+ 需要允许「安装未知应用」，App 会引导去系统设置开启。
+
 ## 常见问题
 
 **连接失败 / 超时**：确认手机和 NAS 网络互通；公网地址需路由转发或穿透；服务地址不要带结尾斜杠。
@@ -68,7 +81,9 @@ android/
 │   │   ├── PrintActivity.java     打印（四种类型）
 │   │   ├── JobsActivity.java      任务列表/详情/取消
 │   │   ├── DeviceActivity.java    设备状态/用量/队列
-│   │   ├── ApiClient.java         HTTP 客户端
+│   │   ├── UpdateActivity.java    版本更新下载与安装
+│   │   ├── ApkFileProvider.java   安装时临时授权 APK 文件
+│   │   ├── ApiClient.java         HTTP 客户端（含带进度下载）
 │   │   └── Config.java            配置持久化
 │   └── res/                       布局、字符串、数组、网络安全配置
 ├── build.gradle / settings.gradle / gradle.properties

@@ -65,6 +65,11 @@ DEVICE_STATUS_CACHE_SECONDS = env_int("DEVICE_STATUS_CACHE_SECONDS", 60)
 RATE_LIMIT_PER_MINUTE = env_int("RATE_LIMIT_PER_MINUTE", 60)
 RATE_LIMIT_BURST = env_int("RATE_LIMIT_BURST", 20)
 
+# ---------------- 内置 Android 客户端 ----------------
+# APK 在构建镜像时随代码一起 COPY 进来，不依赖 NAS 本地文件
+APK_DIR = Path(os.getenv("APK_DIR", str(Path(__file__).resolve().parent / "apk")))
+APK_MANIFEST = APK_DIR / "manifest.json"
+
 # ---------------- 文件与限制 ----------------
 BASE_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).resolve().parent / "data")))
 DB_DIR = BASE_DIR / "db"

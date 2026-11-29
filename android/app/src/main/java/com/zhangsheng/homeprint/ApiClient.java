@@ -3,6 +3,7 @@ package com.zhangsheng.homeprint;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -78,6 +79,50 @@ public class ApiClient {
             throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(response, 200));
         }
         return response;
+    }
+
+    /** 带进度的二进制下载（用于 APK 更新），应在子线程调用 */
+    public void downloadToFile(String path, File dest, ProgressListener listener) throws Exception {
+        if (!config.isConfigured()) {
+            throw new IllegalStateException("请先在设置中填写服务地址与密钥");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(config.getUrl() + path).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(180000);
+        conn.setRequestProperty("X-API-Key", config.getKey());
+        conn.setDoInput(true);
+        try {
+            int code = conn.getResponseCode();
+            if (code >= 400) {
+                InputStream es = conn.getErrorStream();
+                String msg = es == null ? "" : readAll(es);
+                throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(msg, 200));
+            }
+            long total = conn.getContentLengthLong();
+            File parent = dest.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (InputStream is = conn.getInputStream();
+                 java.io.FileOutputStream os = new java.io.FileOutputStream(dest)) {
+                byte[] buf = new byte[8192];
+                long done = 0;
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    os.write(buf, 0, n);
+                    done += n;
+                    if (listener != null) {
+                        listener.onProgress(total > 0 ? (int) (done * 100 / total) : 0, done, total);
+                    }
+                }
+                os.flush();
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    public interface ProgressListener {
+        void onProgress(int percent, long downloaded, long total);
     }
 
     /** 异步请求：返回 Future，调用方用 Handler 切回 UI 线程 */

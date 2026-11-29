@@ -34,5 +34,6 @@ android/build/
 android/captures/
 android/.idea/
 
-# 构建下载的 APK（产物在 GitHub Actions Artifacts 中，不必提交）
+# 本地下载的 APK 不提交；内置进镜像的那份必须提交
 *.apk
+!apk/home-print.apk

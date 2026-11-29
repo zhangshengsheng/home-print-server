@@ -12,6 +12,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # 需要写权限：把构建出的 APK 写回 apk/ 目录，触发镜像重新构建
+    permissions:
+      contents: write
     env:
       # ubuntu-latest 预装 Android SDK 的路径，AGP 会自动使用
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -41,8 +44,10 @@ jobs:
 
       - name: 重命名 APK
         run: |
+          VER_NAME=$(grep -oP "versionName\s+'\K[^']+" android/app/build.gradle | head -1)
+          echo "VERSION_NAME=$VER_NAME" >> "$GITHUB_ENV"
           mkdir -p artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/家庭打印-v1.0.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "artifacts/家庭打印-v${VER_NAME}.apk"
           ls -lh artifacts/
 
       - name: 上传 APK 为 Artifact（30 天有效）
@@ -51,6 +56,20 @@ jobs:
           name: home-print-apk
           path: artifacts/*.apk
           retention-days: 30
+
+      - name: 写回仓库并更新版本清单（触发镜像重建）
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk/home-print.apk
+          python apk/update_manifest.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk/home-print.apk apk/manifest.json
+          if git diff --cached --quiet; then
+            echo "APK 与版本清单无变化，跳过提交"
+          else
+            git commit -m "chore: 更新内置 APK 与版本清单 [skip ci]"
+            git push origin HEAD:main
+          fi
 
       - name: 附到 GitHub Release（tag 触发时）
         if: startsWith(github.ref, 'refs/tags/')

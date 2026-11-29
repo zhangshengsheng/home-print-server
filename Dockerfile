@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY config.py errors.py security.py store.py printer.py worker.py app.py entrypoint.sh ./
+COPY apk/ ./apk/
 RUN chmod +x entrypoint.sh
 
 # NAS 持久化目录：任务数据库、扫描文件、上传、日志

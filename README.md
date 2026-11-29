@@ -2,7 +2,7 @@
 
 把家里的 HP Smart Tank 750 变成可从外网调用的 HTTP 打印服务，部署在飞牛 NAS（ARM / x86 均可）的 Docker 容器中。代码推送到 GitHub 后，由 GitHub Actions 自动构建 **amd64 + arm64 双架构镜像**并推送到 GHCR，NAS 直接拉取即可，无需在本机安装 Docker。
 
-工程还包含一个 **Android 客户端 App**（`android/` 目录），GitHub Actions 会自动构建 APK，手机安装后可直接调用打印服务。详见 [`android/README.md`](android/README.md)。
+工程还包含一个 **Android 客户端 App**（`android/` 目录），GitHub Actions 会自动构建 APK，手机安装后可直接调用打印服务。**APK 会随 Docker 镜像一起分发**：App 启动时检查服务端版本，发现更新会提示一键下载安装。详见 [`android/README.md`](android/README.md)。
 
 ## 功能特性
 
@@ -14,6 +14,7 @@
 - **能力探测**：未实测的能力标记为 `unknown`，扫描功能探测通过后才开放
 - **安全**：API Key 鉴权、幂等键、限流、回调 URL SSRF 防护与 HMAC 签名、文件魔数检测、来源 IP 白名单
 - **持久化**：SQLite 任务库、事件记录、用量统计、上传文件与扫描文件保留策略
+- **App 在线更新**：APK 内置在镜像中，提供版本查询与下载接口，App 自动提示更新并校验 SHA-256
 
 详细需求见 [`docs/需求说明_V1.2.md`](docs/需求说明_V1.2.md)。
 
@@ -32,6 +33,11 @@
 ├── Dockerfile                # amd64/arm64 兼容镜像
 ├── entrypoint.sh             # 启动 CUPS 并注册打印机
 ├── docker-compose.yml        # NAS 部署配置（需要修改）
+├── apk/                      # 内置进镜像的 Android 客户端
+│   ├── home-print.apk           # 云端构建后自动写回
+│   ├── manifest.json            # 版本、更新说明、SHA-256、大小
+│   ├── CHANGELOG.md             # 更新说明来源
+│   └── update_manifest.py       # 生成 manifest 的脚本
 ├── .dockerignore
 ├── .github/workflows/
 │   ├── docker-image.yml         # 自动构建并推送 GHCR 镜像
@@ -198,6 +204,8 @@ PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.
 | `GET /api/system/status` | 系统与设备状态 |
 | `POST /api/print/batch` | 批量合并打印 |
 | `POST /api/scan` | 远程扫描（需先探测通过） |
+| `GET /api/app/version?current=1` | 内置 APK 的版本信息；传 `current` 时返回 `update_available` |
+| `GET /api/app/download` | 下载内置 APK（需鉴权，也可用 `?key=`） |
 
 ### 幂等提交
 
@@ -230,9 +238,25 @@ curl -X POST http://NAS的IP:18080/api/print \
 
 工程内置 `android/` 目录，是一个原生 Android App（Java + HttpURLConnection，零第三方依赖），可直接调用上面部署好的打印服务。
 
-**自动出包**：推送到 `main` 后，仓库 Actions 页会同时运行「构建 Android APK」任务；完成后在本次运行的 **Artifacts** 区下载 `home-print-apk`，解压得到 `家庭打印-v1.0.apk`，传到手机安装即可（Android 7.0+）。
+**自动出包**：推送到 `main` 后，仓库 Actions 页会同时运行「构建 Android APK」任务；完成后在本次运行的 **Artifacts** 区下载 `home-print-apk`，解压得到 `家庭打印-v<版本号>.apk`，传到手机安装即可（Android 7.0+）。
 
-**App 内功能**：服务器设置与连接测试、文字/文件/批量/原始字节四种打印、双面/颜色/纸张参数、任务列表与详情、取消任务、设备状态/墨量/用量/队列。
+**APK 随镜像分发**：云端构建出的 APK 会自动写回 `apk/home-print.apk` 并更新 `apk/manifest.json`，这个提交再触发镜像重建。镜像启动后：
+
+```bash
+# 查询版本（current=手机上已装版本的 versionCode）
+curl -H 'X-API-Key: 你的密钥' \
+  'http://NAS的IP:18080/api/app/version?current=1'
+
+# 下载 APK
+curl -H 'X-API-Key: 你的密钥' \
+  -o 家庭打印.apk 'http://NAS的IP:18080/api/app/download'
+```
+
+Web 管理页（`/?key=你的密钥`）顶部也有「下载 APK」按钮。
+
+**App 内功能**：服务器设置与连接测试、文字/文件/批量/原始字节四种打印、双面/颜色/纸张参数、任务列表与详情、取消任务、设备状态/墨量/用量/队列，以及启动时的版本检测与一键更新安装。
+
+**发新版本**：递增 `android/app/build.gradle` 的 `versionCode`，在 `apk/CHANGELOG.md` 加对应版本说明，然后正常提交推送；等 APK 与镜像都构建完，NAS 上 `docker compose pull && docker compose up -d`，老版 App 打开即会提示更新。
 
 **手机配置**：App 里填服务地址（如 `http://192.0.2.10:18080` 或公网地址）和 API 密钥，与 `docker-compose.yml` 一致。手机和 NAS 需网络互通。
 

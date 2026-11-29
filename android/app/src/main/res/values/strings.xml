@@ -20,4 +20,7 @@
     <string name="cancel_job">取消任务</string>
     <string name="loading">加载中…</string>
     <string name="not_configured">请先在设置中填写服务地址与密钥</string>
+    <string name="update_title">版本更新</string>
+    <string name="install_now">安装更新</string>
+    <string name="back">返回</string>
 </resources>

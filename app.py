@@ -66,6 +66,9 @@ th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
 <h1>家庭远程打印 <span class="badge">V1.2</span></h1>
 <div class="sub">任务异步执行 · 提交后请通过任务 ID 查询状态</div>
 <label>API Key</label><input id="key" type="password" placeholder="输入访问密钥">
+<div id="apkbox" style="background:#eff6ff;border:1px solid #dbeafe;border-radius:8px;padding:10px 12px;margin-top:12px;font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+<span>Android 客户端：<b id="apkver">检测中…</b></span>
+<button id="apkdl" style="margin:0;padding:6px 14px">下载 APK</button></div>
 <div class="row"><div><label>打印方式</label><select id="type">
 <option value="text">文字</option><option value="file">文件 (PDF/图片/Office)</option>
 <option value="raw">原始数据 (PCL/ESC-POS)</option></select></div>
@@ -109,7 +112,9 @@ async function loadJobs(){try{const d=await req('/api/jobs?limit=20');$('jobs').
 $('refresh').onclick=loadJobs;
 $('devbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/device/status'),null,2);};
 $('capbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/printers/'+(($('printer').value.trim()||'homeprinter'))+'/capabilities'),null,2);};
-loadJobs();setInterval(loadJobs,15000);
+async function loadApk(){try{const d=await req('/api/app/version');$('apkver').textContent=d.available?('v'+d.version_name+'（'+Math.round(d.size/1024)+' KB，'+d.sha256.slice(0,12)+'…）'):'未内置';
+$('apkdl').onclick=()=>{window.location.href='/api/app/download?key='+encodeURIComponent($('key').value.trim());};}catch(e){$('apkver').textContent='不可用';}}
+loadJobs();loadApk();setInterval(loadJobs,15000);
 </script></body></html>"""
 
 
@@ -136,11 +141,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _download(self, path: Path, filename: str):
+    def _download(self, path: Path, filename: str,
+                  mime: str = "application/octet-stream"):
         data = path.read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Disposition", f'attachment; filename="{security.sanitize_filename(filename)}"')
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Disposition",
+                         f'attachment; filename="{security.sanitize_filename(filename)}"')
+        self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -202,6 +210,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._html(INDEX_HTML)
             if method == "GET" and path == "/api/system/status":
                 return self._send(200, self._system_status())
+            if method == "GET" and path == "/api/app/version":
+                return self._send(200, self._app_version(query))
+            if method == "GET" and path == "/api/app/download":
+                return self._download_apk()
             if method == "GET" and path == "/api/printers":
                 return self._send(200, {"printers": printer.list_printers()})
             if method == "GET" and path == "/api/device/status":
@@ -547,6 +559,53 @@ class Handler(BaseHTTPRequestHandler):
         if result == "cannot_cancel":
             raise invalid_job_state("任务已处于终态，不能取消")
         return {"job_id": jid, "cancel_result": result, "status_url": f"/api/jobs/{jid}"}
+
+    # ---- 内置 Android 客户端分发 ----
+    def _apk_path(self) -> tuple[Path, dict]:
+        """返回 (APK 路径, manifest)；未内置时抛出 404。"""
+        if not config.APK_MANIFEST.is_file():
+            raise ApiError(404, "apk_not_available", "服务端未内置 Android 客户端")
+        try:
+            manifest = json.loads(config.APK_MANIFEST.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            raise ApiError(404, "apk_not_available", "APK 版本清单损坏")
+        name = security.sanitize_filename(
+            str(manifest.get("apk_file") or "home-print.apk"), "home-print.apk")
+        path = config.APK_DIR / name
+        root = config.APK_DIR.resolve()
+        if not path.is_file() or not str(path.resolve()).startswith(str(root)):
+            raise ApiError(404, "apk_not_available", "APK 文件不存在")
+        return path, manifest
+
+    def _app_version(self, query: dict) -> dict:
+        path, manifest = self._apk_path()
+        try:
+            code = int(manifest.get("version_code", 0) or 0)
+        except (ValueError, TypeError):
+            code = 0
+        result = {
+            "version_code": code,
+            "version_name": str(manifest.get("version_name", "0.0")),
+            "changelog": str(manifest.get("changelog", "")),
+            "published_at": str(manifest.get("published_at", "")),
+            "available": True,
+            "download_url": "/api/app/download",
+            "size": path.stat().st_size,
+            "sha256": security.sha256_file(path),
+        }
+        current = query.get("current", [None])[0]
+        if current is not None:
+            try:
+                result["update_available"] = code > int(current)
+            except (ValueError, TypeError):
+                result["update_available"] = False
+        return result
+
+    def _download_apk(self):
+        path, manifest = self._apk_path()
+        name = security.sanitize_filename(
+            str(manifest.get("apk_file") or "home-print.apk"), "home-print.apk")
+        return self._download(path, name, "application/vnd.android.package-archive")
 
     def _download_file(self, file_id: str):
         job = store.get_job(file_id)
