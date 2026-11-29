@@ -547,14 +547,48 @@ docker image prune -f                   # 可选，清理旧层
 
 ```bash
 curl -H 'X-API-Key: 你的密钥' http://NAS的IP:28090/api/server/info
-# {"version":"1.6.6","build":{"sha":"...","sha_short":"1f38dc4","time":"..."},"apk":{...},"update":{...}}
+# {"version":"1.6.7","build":{"sha":"...","sha_short":"1f38dc4","time":"..."},"apk":{...},"update":{...}}
 
 curl -H 'X-API-Key: 你的密钥' 'http://NAS的IP:28090/api/server/check-update?refresh=1'
 # {"checked":true,"update_available":true,"local_sha_short":"1f38dc4",
 #  "remote_sha_short":"a1b2c3d","pull_commands":["docker compose pull", ...]}
 ```
 
-NAS 不能直连外网时，检查接口会返回 `checked:false, reason:"network"` 而不是报错——这不影响使用，直接执行上面的 `pull` 即可。结果缓存 5 分钟，避免反复点触发 GitHub 限流。
+NAS 不能直连外网时，检查接口会返回 `checked:false` 并带 `reason` 与 `hint`，而不是抛错——这不影响使用，直接执行上面的 `pull` 即可。
+
+#### 报「HTTP Error 403: rate limit exceeded」是怎么回事
+
+这**不是断网**。GitHub 的 REST API 匿名配额是**按出口 IP** 算的 60 次/小时，家庭宽带（CGNAT）和机房出口往往成千上万人共用同一个 IP，配额早被用光了。旧版把这种 403 直接当成「无法访问 GitHub」，所以提示会误导。
+
+现在的检查顺序是「越省配额越优先」，任一成功即返回：
+
+| 顺序 | 数据源 | 需要 token | 配额 | 能拿到 |
+|---|---|---|---|---|
+| 1 | `UPDATE_CHECK_URL`（自定义） | 否 | 无 | 你自己返回的 sha / 版本号 |
+| 2 | GitHub REST API | 是（`GITHUB_TOKEN`） | 5000 次/小时 | 提交号 + 提交说明 + 时间 |
+| 3 | `github.com/<repo>/commits/main.atom` | 否 | **无** | 提交号 + 标题 + 时间 |
+| 4 | `raw.githubusercontent.com` 的 `config.py` | 否 | 宽松 | 只能比版本号 |
+| 5 | `cdn.jsdelivr.net` 的同一文件 | 否 | 宽松 | 只能比版本号 |
+
+也就是说**默认不配任何东西，也会走第 3 条 Atom feed**，根本碰不到 API 配额。页面上「来源」一行会写明这次用的是哪条路。成功结果缓存 5 分钟、失败只挡 30 秒，避免连点反复打外网。
+
+三种可选处理：
+
+1. **什么都不做**：新版镜像已经能正常显示「已是最新」。先 `docker compose pull` 把镜像换到这一版。
+2. **想看提交说明**：在 `docker-compose.yml` 填 `GITHUB_TOKEN`（fine-grained PAT，**不需要勾任何权限**，只用来提配额），然后 `up -d`。
+3. **完全连不上 GitHub**：填 `UPDATE_CHECK_URL` 指向任一能访问的地址，返回下面任一形式即可：
+
+```json
+{"sha": "826139bf3cfcd456d76cb0e3aed695a71942d1c1", "version": "1.6.7"}
+```
+
+```text
+826139bf3cfcd456d76cb0e3aed695a71942d1c1
+```
+
+**纯离线也能判断**：网页卡片上有当前镜像的构建号（`local_sha_short`），手机浏览器打开 `https://github.com/zhangshengsheng/home-print-server/commits/main` 看最新一条提交号，两者不一样就 `pull`。这条不依赖容器联网。
+
+> 同样地：**能 pull 到 GHCR 镜像，就说明 NAS 出网没问题**，更新检查失败也不影响升级。
 
 ### 8.3 想让 NAS 自动跟随最新镜像（可选）
 

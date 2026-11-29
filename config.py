@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.6.6"
+VERSION = "1.6.7"
 
 
 def env(name: str, default: str) -> str:
@@ -193,3 +193,8 @@ GITHUB_BRANCH = env("GITHUB_BRANCH", "main").strip()
 GITHUB_TOKEN = env("GITHUB_TOKEN", "").strip()
 # 更新检查结果缓存秒数，避免网页反复点导致 GitHub 限流
 UPDATE_CHECK_TTL = env_int("UPDATE_CHECK_TTL", 300)
+# 自定义检查地址（可选）：返回 {"sha": "...", "version": "1.6.7"} 或纯文本提交号/版本号。
+# 用于 NAS 完全连不上 GitHub 时，走自己的中转 / 内网静态文件。
+UPDATE_CHECK_URL = env("UPDATE_CHECK_URL", "").strip()
+# 单次更新检查每个数据源的超时秒数
+UPDATE_CHECK_TIMEOUT = env_int("UPDATE_CHECK_TIMEOUT", 5)

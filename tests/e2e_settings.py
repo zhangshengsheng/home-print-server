@@ -194,10 +194,15 @@ def main():
         check("返回内置 APK 版本", info.get("apk", {}).get("available") is True, info.get("apk"))
         check("返回拉取命令", "docker compose pull" in info.get("update", {}).get("pull_commands", []),
               info.get("update"))
+        check("返回 GitHub 提交页地址", "github.com/" in info.get("update", {}).get("commits_url", ""),
+              info.get("update"))
+        check("返回检查源开关", "has_token" in info.get("update", {}) and
+              "custom_url" in info.get("update", {}), info.get("update"))
         # 测试环境没注入 BUILD_SHA，应优雅降级而不是报错
         st, upd = call("/api/server/check-update")
         check("无构建号时检查接口仍返回 200", st == 200, st)
         check("无构建号时给出原因", upd.get("checked") is False and upd.get("reason") == "no_build_sha", upd)
+        check("无构建号时给出手动比对提示", bool(upd.get("hint")) and bool(upd.get("commits_url")), upd)
 
         print("=== 首页含设置入口 ===")
         html = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
@@ -205,7 +210,7 @@ def main():
         for kw in ("settingsBtn", "settingsModal", "s_keep", "device-meta", "loadBackups",
                    "pagerange", "previewBtn", "previewRow", "PARAM_VALUES", "formatParamValue",
                    "apkBadge", "APK_VERSION_KEY", "writeSeenApkCode", "setInterval(loadApk",
-                   "srvCard", "loadServerInfo", "checkServerUpdate"):
+                   "srvCard", "loadServerInfo", "checkServerUpdate", "traceText", "已尝试"):
             check(f"首页含 {kw}", kw in html)
         # 参数值中文映射：none 应显示为单面
         check("单双面 none 显示为中文单面", 'none: "单面"' in html)

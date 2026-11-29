@@ -107,6 +107,19 @@ services:
       NOTIFY_EMAIL_PASSWORD: ""
       NOTIFY_EMAIL_TO: ""
 
+      # ===== 更新检查（网页「服务端」卡片）=====
+      # 只影响「能不能查到 GitHub 上的最新提交」，不影响打印；留空也能用。
+      # NAS 多是共享公网出口，GitHub 匿名 API 按 IP 限流 60 次/小时，容易 403。
+      # 代码里已默认改走免配额的 Atom / raw / jsDelivr，通常无需配置下面两项。
+      # 若要在页面上看到准确的提交说明，可填一个只读 PAT（fine-grained，无需任何权限）：
+      GITHUB_TOKEN: ""
+      # 完全连不上 GitHub 时，指向自己的中转或内网静态文件，
+      # 内容为 {"sha": "提交号"} 或纯文本提交号 / 版本号：
+      UPDATE_CHECK_URL: ""
+      # 每个检查源超时秒数、结果缓存秒数
+      UPDATE_CHECK_TIMEOUT: "5"
+      UPDATE_CHECK_TTL: "300"
+
       TZ: "Asia/Shanghai"
 
     volumes:

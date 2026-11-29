@@ -23,7 +23,7 @@ ENV BUILD_SHA=${BUILD_SHA} \
     IMAGE_REF="ghcr.io/zhangshengsheng/home-print-server:latest"
 
 WORKDIR /app
-COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py settings.py archive.py printer.py worker.py app.py entrypoint.sh ./
+COPY config.py errors.py security.py store.py ipp.py ledm.py inkmonitor.py settings.py archive.py printer.py worker.py updatecheck.py app.py entrypoint.sh ./
 COPY web/ ./web/
 COPY apk/ ./apk/
 RUN chmod +x entrypoint.sh

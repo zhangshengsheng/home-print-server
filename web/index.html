@@ -200,6 +200,8 @@
   .srv-note code{display:inline-block;margin:3px 0;background:var(--surface-3);color:var(--accent-strong);border-radius:6px;padding:2px 7px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .srv-note.ok{color:#087a54}
   .srv-note.err{color:var(--danger)}
+  .srv-note .srv-trace{display:block;margin-top:6px;font-size:10.5px;color:var(--muted);opacity:.85}
+  .srv-note a{color:var(--accent-strong)}
   .jobs-list{display:flex;flex-direction:column;max-height:600px;overflow:auto;margin:0 -8px;padding:0 8px}
   .jobs-list::-webkit-scrollbar{width:8px}
   .jobs-list::-webkit-scrollbar-thumb{background:#dbe3ee;border-radius:99px}
@@ -1469,6 +1471,13 @@
     }
   }
 
+  // 远端提交来源（API 被限流时后端会自动换 Atom / raw / jsDelivr）
+  function traceText(d) {
+    const list = d.attempts || [];
+    if (!list.length) return "";
+    return list.map((a) => a.source + (a.ok ? " ✓" : " ✗ " + (a.reason || ""))).join("　");
+  }
+
   async function checkServerUpdate() {
     const btn = $("srvBtn");
     const note = $("srvNote");
@@ -1480,25 +1489,37 @@
       note.className = "srv-note show";
       $("srvBadge").classList.add("hidden");
       $("srvCard").classList.remove("has-update");
+      const trace = traceText(d);
       if (!d.checked) {
         note.classList.add("err");
-        note.textContent = d.message || "无法检查更新";
+        const lines = [escapeHtml(d.message || "无法检查更新")];
+        if (d.hint) lines.push(escapeHtml(d.hint));
+        lines.push("当前镜像构建号 <code>" + escapeHtml(d.local_sha_short || "未注入") +
+          "</code>，可打开 <a href=\"" + escapeHtml(d.commits_url || "#") +
+          "\" target=\"_blank\" rel=\"noopener\">GitHub 提交列表</a> 手动对照最新提交号。");
+        note.innerHTML = lines.join("<br>") +
+          (trace ? "<span class=\"srv-trace\">已尝试：" + escapeHtml(trace) + "</span>" : "");
         return;
       }
       if (!d.update_available) {
         note.classList.add("ok");
-        note.textContent = "已是最新（" + d.local_sha_short + "），GitHub main 与镜像一致。";
+        note.innerHTML = escapeHtml(d.message) +
+          (d.source_label ? "<span class=\"srv-trace\">来源：" + escapeHtml(d.source_label) + "</span>" : "");
         return;
       }
       $("srvBadge").classList.remove("hidden");
       $("srvCard").classList.add("has-update");
       const cmds = (d.pull_commands || []).map((c) => "<code>" + escapeHtml(c) + "</code>").join("<br>");
-      note.innerHTML = "GitHub main 最新提交 <code>" + escapeHtml(d.remote_sha_short) + "</code>" +
-        (d.remote_message ? "（" + escapeHtml(d.remote_message) + "）" : "") +
-        "，当前镜像 <code>" + escapeHtml(d.local_sha_short) + "</code>。在 NAS 项目目录执行：<br>" + cmds;
+      const remote = d.compare_by === "commit"
+        ? "GitHub main 最新提交 <code>" + escapeHtml(d.remote_sha_short) + "</code>" +
+          (d.remote_message ? "（" + escapeHtml(d.remote_message) + "）" : "")
+        : "远端版本 <code>V" + escapeHtml(d.remote_version) + "</code>";
+      note.innerHTML = remote + "，当前镜像 <code>" + escapeHtml(d.local_sha_short) +
+        "</code>。在 NAS 项目目录执行：<br>" + cmds +
+        (d.source_label ? "<span class=\"srv-trace\">来源：" + escapeHtml(d.source_label) + "</span>" : "");
     } catch (err) {
       note.className = "srv-note show err";
-      note.textContent = "检查失败：" + escapeHtml(friendlyError(err));
+      note.textContent = "检查失败：" + friendlyError(err);
     } finally {
       btn.disabled = false;
       btn.textContent = original;

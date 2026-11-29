@@ -30,6 +30,7 @@ import inkmonitor as ink
 import printer
 import security
 import settings
+import updatecheck
 from errors import (
     ApiError, conflicting_options, idempotency_conflict, internal_error,
     invalid_job_state, invalid_parameter, job_not_found, payload_too_large,
@@ -70,7 +71,7 @@ STARTED_AT = time.monotonic()
 _scan_capabilities: dict = {"probed_at": None, "protocols": {}, "note": "尚未探测"}
 _scan_lock = threading.Lock()
 # 镜像更新检查结果缓存：(时间戳, 数据)，避免网页反复点击触发 GitHub 限流
-_update_cache: dict = {"at": 0.0, "data": None}
+_update_cache: dict = {"at": 0.0, "data": None, "fail_at": 0.0}
 _update_lock = threading.Lock()
 
 log = lambda msg: print(f"[API] {msg}", flush=True)
@@ -874,71 +875,128 @@ class Handler(BaseHTTPRequestHandler):
             "uptime_seconds": int(time.monotonic() - STARTED_AT),
             "apk": apk,
             "update": {
-                "enabled": bool(sha) and bool(re.fullmatch(r"[\w.-]+/[\w.-]+", config.GITHUB_REPO)),
+                "enabled": bool(sha),
                 "repo": config.GITHUB_REPO,
                 "branch": config.GITHUB_BRANCH,
+                "commits_url": f"https://github.com/{config.GITHUB_REPO}/commits/{config.GITHUB_BRANCH}",
+                "has_token": bool(config.GITHUB_TOKEN),
+                "custom_url": bool(config.UPDATE_CHECK_URL),
                 "pull_commands": self._pull_commands(),
             },
         }
 
     def _server_update_check(self, refresh: bool = False) -> dict:
-        """用镜像内烧入的提交号对比 GitHub 分支最新提交，判断是否需要重新 pull 镜像。
+        """对比镜像内烧入的提交号与 GitHub 分支最新提交，判断是否需要重新 pull 镜像。
 
         镜像不会自我更新：GitHub 构建完成只代表 registry 里的 latest 变了，
         NAS 上的容器仍是旧镜像，必须 pull + up -d --force-recreate 才会换。
+
+        远端信息由 updatecheck 多源探测（自定义地址 → 带 token 的 API → Atom feed →
+        raw → jsDelivr），避免 NAS 共享出口 IP 被 GitHub 匿名 API 限流后误报断网。
         """
         local_sha = config.BUILD_SHA
+        commits_url = f"https://github.com/{config.GITHUB_REPO}/commits/{config.GITHUB_BRANCH}"
         base = {
             "local_sha": local_sha,
             "local_sha_short": local_sha[:7],
+            "local_version": config.VERSION,
             "image": config.IMAGE_REF,
+            "repo": config.GITHUB_REPO,
+            "branch": config.GITHUB_BRANCH,
+            "commits_url": commits_url,
             "pull_commands": self._pull_commands(),
         }
         if not local_sha:
             return {**base, "checked": False, "reason": "no_build_sha",
-                    "message": "当前镜像未注入构建号（本地构建或旧镜像），无法比对提交；"
-                               "直接执行下面的拉取命令即可。"}
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", config.GITHUB_REPO):
-            return {**base, "checked": False, "reason": "bad_repo",
-                    "message": "GITHUB_REPO 配置不合法"}
+                    "message": "当前镜像没有构建号（本地构建或 1.6.6 之前的镜像），没法比对提交。",
+                    "hint": "直接执行下面的拉取命令即可更新；拉取后本卡片会显示构建号。"}
 
         now = time.time()
         with _update_lock:
             cached = _update_cache["data"]
-            if cached and not refresh and now - _update_cache["at"] < config.UPDATE_CHECK_TTL:
-                return cached
+            if cached and not refresh:
+                if cached.get("checked"):
+                    if now - _update_cache["at"] < config.UPDATE_CHECK_TTL:
+                        return cached
+                elif now - _update_cache["fail_at"] < 30:
+                    # 失败只挡 30 秒，避免网页连点反复打外网
+                    return cached
 
-        url = f"https://api.github.com/repos/{config.GITHUB_REPO}/commits/{config.GITHUB_BRANCH}"
-        headers = {"User-Agent": "home-print-server", "Accept": "application/vnd.github+json"}
-        if config.GITHUB_TOKEN:
-            headers["Authorization"] = "Bearer " + config.GITHUB_TOKEN
-        try:
-            req = urllib.request.Request(url, headers=headers)
-            # 显式禁用代理：NAS 上残留的 http_proxy 会导致请求卡住
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(req, timeout=6) as resp:
-                data = json.loads(resp.read().decode("utf-8", "replace"))
-        except Exception as exc:
-            return {**base, "checked": False, "reason": "network",
-                    "message": "无法访问 GitHub（NAS 可能不能直连外网）：" + str(exc)[:120]}
+        got = updatecheck.check(
+            config.GITHUB_REPO,
+            branch=config.GITHUB_BRANCH,
+            token=config.GITHUB_TOKEN,
+            custom_url=config.UPDATE_CHECK_URL,
+            timeout=config.UPDATE_CHECK_TIMEOUT,
+        )
 
-        remote_sha = str(data.get("sha", ""))
-        commit = data.get("commit") or {}
-        same = bool(remote_sha) and remote_sha[:12] == local_sha[:12]
+        if not got.get("ok"):
+            reason = got.get("reason") or "unknown"
+            hints = {
+                "rate_limited": "GitHub API 对这个出口 IP 限流了（NAS 多是运营商共享 IP，匿名配额只有 60 次/小时）。"
+                                "三个免配额源（Atom / raw / jsDelivr）也都没成功。"
+                                "可在 docker-compose.yml 里加 GITHUB_TOKEN 提到 5000 次/小时，"
+                                "或设 UPDATE_CHECK_URL 指向自己的中转；不处理也不影响使用，直接执行下面的命令即可。",
+                "network": "这个容器访问不到 GitHub（DNS 污染、没有外网或防火墙拦截）。"
+                           "可设 UPDATE_CHECK_URL 指向能访问的中转/内网静态文件；"
+                           "或直接执行下面的拉取命令，NAS 能拉到 GHCR 镜像就够了。",
+            }
+            result = {
+                **base,
+                "checked": False,
+                "reason": reason,
+                "message": hints.get(reason, "检查失败，所有数据源都不可用。"),
+                "hint": "手动比对：把下面的镜像构建号与本机浏览器打开的 "
+                        f"{commits_url} 最新提交号对照，不同就执行拉取命令。",
+                "attempts": got.get("attempts", []),
+                "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            # 失败只短暂缓存，避免网页连点反复打外网
+            with _update_lock:
+                _update_cache["fail_at"] = now
+                _update_cache["data"] = result
+            return result
+
+        remote_sha = got.get("sha") or ""
+        remote_version = got.get("version") or ""
+        if remote_sha:
+            same = remote_sha[:12] == local_sha[:12]
+            compare_by = "commit"
+        elif remote_version:
+            same = remote_version == config.VERSION
+            compare_by = "version"
+        else:
+            same = True
+            compare_by = "unknown"
+
+        if same:
+            message = ("已是最新，镜像与 GitHub main 一致（%s）。" % local_sha[:7]
+                       if compare_by == "commit"
+                       else "已是最新（远端 V%s，本地 V%s）。" % (remote_version, config.VERSION))
+        else:
+            message = ("GitHub main 已有新提交，重新 pull 镜像即可更新服务端（含内置 APK）。"
+                       if compare_by == "commit"
+                       else "远端 V%s 与本地 V%s 不一致，重新 pull 镜像即可更新。"
+                            % (remote_version, config.VERSION))
+
         result = {
             **base,
             "checked": True,
+            "source": got.get("source", ""),
+            "source_label": got.get("source_label", ""),
+            "compare_by": compare_by,
             "remote_sha": remote_sha,
             "remote_sha_short": remote_sha[:7],
-            "remote_message": (commit.get("message") or "").splitlines()[0][:160],
-            "remote_date": ((commit.get("committer") or {}).get("date") or ""),
-            "html_url": data.get("html_url", ""),
+            "remote_version": remote_version,
+            "remote_message": got.get("message", ""),
+            "remote_date": got.get("date", ""),
+            "html_url": got.get("html_url") or commits_url,
             "compare_url": (f"https://github.com/{config.GITHUB_REPO}/compare/"
                             f"{local_sha[:12]}...{remote_sha[:12]}") if remote_sha else "",
             "update_available": not same,
+            "attempts": got.get("attempts", []),
             "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "message": "已是最新提交，镜像与 GitHub main 一致。" if same
-                       else "GitHub main 已有新提交，重新 pull 镜像即可更新服务端（含内置 APK）。",
+            "message": message,
         }
         with _update_lock:
             _update_cache["at"] = now
