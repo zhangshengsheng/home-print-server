@@ -8,7 +8,7 @@ import android.content.SharedPreferences;
  *
  * V1.7 起支持「远程 / 本地」两套地址：
  * - 远程：公网反代域名，在家外面用（默认 http://print.example.com）
- * - 本地：局域网 / 飞牛域名，在家用，速度快且不绕公网（默认 http://nas.example.com）
+ * - 本地：局域网直连 NAS，在家用，速度快且不绕公网（默认 http://192.0.2.160:28090）
  * 当前只激活其中一个，切换时不需要重新填地址。
  */
 public class Config {
@@ -19,24 +19,30 @@ public class Config {
     private static final String K_URL_LEGACY = "server_url";
     private static final String K_KEY = "api_key";
     private static final String K_PRINTER = "printer";
+    private static final String K_ADDR_REV = "addr_rev";
+    /** 地址默认值修订号：v1.8 把本地地址从域名改成局域网 IP，老配置自动跟着换。 */
+    private static final int ADDR_REV = 2;
 
     public static final String MODE_REMOTE = "remote";
     public static final String MODE_LOCAL = "local";
 
     /** 默认远程地址（公网反向代理） */
     public static final String DEFAULT_REMOTE = "http://print.example.com";
-    /** 默认本地地址（局域网 / 飞牛 DDNS 域名） */
-    public static final String DEFAULT_LOCAL = "http://nas.example.com";
+    /** 默认本地地址（局域网直连 NAS，端口与 docker-compose 的 28090 对应） */
+    public static final String DEFAULT_LOCAL = "http://192.0.2.160:28090";
+    /** v1.7 误写的本地默认值，仅用于迁移判断 */
+    private static final String LEGACY_LOCAL = "http://nas.example.com";
 
     private final SharedPreferences pref;
 
     public Config(Context ctx) {
         pref = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
-        migrate();
+        migrateLegacyUrl();
+        migrateAddressDefaults();
     }
 
     /** 老版本只存了单个 server_url：按是否内网地址归入本地/远程，只迁移一次。 */
-    private void migrate() {
+    private void migrateLegacyUrl() {
         if (pref.contains(K_REMOTE) || pref.contains(K_LOCAL)) {
             return;
         }
@@ -58,6 +64,18 @@ public class Config {
                 .putString(K_LOCAL, local)
                 .putString(K_MODE, mode)
                 .apply();
+    }
+
+    /** 已装 v1.7 的用户本地地址可能还是旧域名：仍是旧默认值才替换，用户自己填的不动。 */
+    private void migrateAddressDefaults() {
+        if (pref.getInt(K_ADDR_REV, 0) >= ADDR_REV) {
+            return;
+        }
+        String local = normalize(pref.getString(K_LOCAL, ""));
+        if (local.isEmpty() || LEGACY_LOCAL.equals(local)) {
+            pref.edit().putString(K_LOCAL, DEFAULT_LOCAL).apply();
+        }
+        pref.edit().putInt(K_ADDR_REV, ADDR_REV).apply();
     }
 
     public String getMode() {
