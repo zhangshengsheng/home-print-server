@@ -29,6 +29,7 @@ public class JobsActivity extends Activity {
     private JobAdapter adapter;
     private List<JSONObject> jobs = new ArrayList<>();
     private String selectedId;
+    private Runnable refreshTask;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,11 +52,43 @@ public class JobsActivity extends Activity {
             loadDetail(selectedId);
         });
         findViewById(R.id.btn_cancel).setOnClickListener(v -> cancelSelected());
+        BottomBar.attach(this, R.id.bottom_nav_host, BottomBar.TAB_JOBS);
         refresh();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 任务页可见期间每 5 秒自动刷新，打印进度不用手动点刷新
+        if (refreshTask == null) {
+            refreshTask = new Runnable() {
+                @Override
+                public void run() {
+                    if (api.getConfig().isConfigured()) {
+                        refresh(true);
+                    }
+                    main.postDelayed(this, 5000);
+                }
+            };
+        }
+        main.postDelayed(refreshTask, 5000);
+    }
+
+    @Override
+    protected void onPause() {
+        main.removeCallbacks(refreshTask);
+        super.onPause();
+    }
+
     private void refresh() {
-        tvDetail.setText("加载中…");
+        refresh(false);
+    }
+
+    /** silent=true 时为自动刷新：不动详情文字、不闪「加载中」，避免打断正在查看的任务。 */
+    private void refresh(final boolean silent) {
+        if (!silent) {
+            tvDetail.setText("加载中…");
+        }
         new Thread(() -> {
             try {
                 JSONObject o = new JSONObject(api.request("/api/jobs?limit=30", "GET", null));
@@ -69,16 +102,20 @@ public class JobsActivity extends Activity {
                 main.post(() -> {
                     jobs = items;
                     adapter.notifyDataSetChanged();
-                    tvDetail.setText("共 " + items.size() + " 个任务");
+                    if (!silent || selectedId == null) {
+                        tvDetail.setText("共 " + items.size() + " 个任务");
+                    }
                 });
             } catch (Exception e) {
-                main.post(() -> tvDetail.setText("加载失败：" + e.getMessage()));
+                if (!silent) {
+                    main.post(() -> tvDetail.setText("加载失败：" + e.getMessage()));
+                }
             }
         }).start();
     }
 
     /** 状态 → 中文标签。 */
-    private static String statusLabel(String s) {
+    static String statusLabel(String s) {
         if (s == null) return "未知";
         switch (s) {
             case "queued": return "排队中";
@@ -95,7 +132,7 @@ public class JobsActivity extends Activity {
     }
 
     /** 状态 → [徽章文字色, 徽章底色]。 */
-    private static int[] statusColors(String s) {
+    static int[] statusColors(String s) {
         if (s == null) s = "";
         switch (s) {
             case "completed": return new int[]{R.color.ok, R.color.ok_soft};
@@ -109,7 +146,7 @@ public class JobsActivity extends Activity {
     }
 
     /** 任务类型 → 中文标签。 */
-    private static String typeLabel(String t) {
+    static String typeLabel(String t) {
         if (t == null) return "文件";
         switch (t) {
             case "file": return "文件";
@@ -122,7 +159,7 @@ public class JobsActivity extends Activity {
     }
 
     /** created_at（ISO）→ 紧凑的「MM-dd HH:mm」。 */
-    private static String shortTime(String iso) {
+    static String shortTime(String iso) {
         if (iso == null || iso.length() < 16) return iso == null ? "" : iso;
         return iso.substring(5, 16).replace("T", " ");
     }

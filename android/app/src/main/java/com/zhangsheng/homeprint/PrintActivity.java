@@ -61,6 +61,12 @@ public class PrintActivity extends Activity {
         cbFallback = findViewById(R.id.cb_fallback);
         etPageRange.setVisibility(View.GONE); // 默认"文字"类型，页码范围不可用
 
+        // 从打印 Tab 直达时预设类型：file=文件 / text=文字（默认）
+        String presetType = getIntent().getStringExtra("preset_type");
+        if ("file".equals(presetType)) {
+            spType.setSelection(1);
+        }
+
         spType.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {

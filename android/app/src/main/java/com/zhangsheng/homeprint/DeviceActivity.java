@@ -1,6 +1,8 @@
 package com.zhangsheng.homeprint;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
@@ -10,21 +12,107 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+/** 设备 Tab：打印机状态、墨水监控、用量统计 + 备份/设置/更新入口。 */
 public class DeviceActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ApiClient api;
+    private TextView tvUpdateDesc;
+    private boolean updateChecked = false;
+    private Runnable refreshTask;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_device);
         api = new ApiClient(this);
+        tvUpdateDesc = findViewById(R.id.tv_update_desc);
         findViewById(R.id.btn_refresh).setOnClickListener(v -> refresh());
+        findViewById(R.id.btn_backups).setOnClickListener(v ->
+                startActivity(new Intent(this, BackupsActivity.class)));
+        findViewById(R.id.btn_settings).setOnClickListener(v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
+        findViewById(R.id.btn_update).setOnClickListener(v -> {
+            showLocalVersion();
+            startActivity(new Intent(this, UpdateActivity.class));
+        });
+        BottomBar.attach(this, R.id.bottom_nav_host, BottomBar.TAB_DEVICE);
+        showLocalVersion();
         refresh();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refresh();
+        if (!updateChecked) {
+            updateChecked = true;
+            silentUpdateCheck();
+        }
+        // 设备页可见期间每 20 秒自动刷新状态
+        if (refreshTask == null) {
+            refreshTask = this::refresh;
+        }
+        main.postDelayed(refreshTask, 20000);
+    }
+
+    @Override
+    protected void onPause() {
+        main.removeCallbacks(refreshTask);
+        super.onPause();
+    }
+
+    private String localVersionName() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName == null ? "?" : pi.versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    private int localVersionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void showLocalVersion() {
+        if (tvUpdateDesc != null) {
+            tvUpdateDesc.setText(getString(R.string.app_update_desc, localVersionName()));
+        }
+    }
+
+    /** 静默检查服务端内置 APK 是否有新版本，有则更新入口行文字提示。 */
+    private void silentUpdateCheck() {
+        if (!api.getConfig().isConfigured()) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                String r = api.request("/api/app/version?current=" + localVersionCode(), "GET", null);
+                JSONObject o = new JSONObject(r);
+                if (o.optBoolean("update_available", false)) {
+                    final String v = o.optString("version_name", "");
+                    main.post(() -> {
+                        if (tvUpdateDesc != null) {
+                            tvUpdateDesc.setText("发现新版本 v" + v + "，点击更新");
+                            tvUpdateDesc.setTextColor(getColor(R.color.warn));
+                        }
+                        Toast.makeText(this, "发现新版本 v" + v + "，可在设备页更新",
+                                Toast.LENGTH_LONG).show();
+                    });
+                }
+            } catch (Exception ignored) {
+                // 静默检查失败不打扰用户
+            }
+        }).start();
     }
 
     private void refresh() {

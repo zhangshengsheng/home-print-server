@@ -1,25 +1,35 @@
 package com.zhangsheng.homeprint;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 打印 Tab（主页）：连接状态、快捷打印入口、最近任务概览。
+ * 任务 / 设备两个 Tab 通过底部导航切换（BottomBar）。
+ */
 public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ApiClient api;
-    private TextView tvConnection, tvMode, tvUpdateDesc;
+    private TextView tvConnection, tvMode;
     private View dotConnection;
-    private boolean updateChecked = false;
+    private LinearLayout recentContainer;
+    private TextView tvRecentEmpty;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -28,17 +38,24 @@ public class MainActivity extends Activity {
         api = new ApiClient(this);
         tvConnection = findViewById(R.id.tv_connection);
         tvMode = findViewById(R.id.tv_mode);
-        tvUpdateDesc = findViewById(R.id.tv_update_desc);
         dotConnection = findViewById(R.id.dot_connection);
+        recentContainer = findViewById(R.id.recent_container);
+        tvRecentEmpty = findViewById(R.id.tv_recent_empty);
 
-        findViewById(R.id.btn_print).setOnClickListener(v -> go(PrintActivity.class));
-        findViewById(R.id.btn_jobs).setOnClickListener(v -> go(JobsActivity.class));
-        findViewById(R.id.btn_device).setOnClickListener(v -> go(DeviceActivity.class));
-        findViewById(R.id.btn_backups).setOnClickListener(v -> go(BackupsActivity.class));
-        findViewById(R.id.btn_settings).setOnClickListener(v -> go(SettingsActivity.class));
+        findViewById(R.id.btn_print_file).setOnClickListener(v -> {
+            Intent i = new Intent(this, PrintActivity.class);
+            i.putExtra("preset_type", "file");
+            startActivity(i);
+        });
+        findViewById(R.id.btn_print_text).setOnClickListener(v -> {
+            Intent i = new Intent(this, PrintActivity.class);
+            i.putExtra("preset_type", "text");
+            startActivity(i);
+        });
         findViewById(R.id.btn_mode).setOnClickListener(v -> toggleMode());
-        findViewById(R.id.btn_update).setOnClickListener(v -> checkUpdate(true));
-        showLocalVersion();
+        findViewById(R.id.btn_all_jobs).setOnClickListener(v ->
+                BottomBar.switchTo(this, BottomBar.TAB_JOBS));
+        BottomBar.attach(this, R.id.bottom_nav_host, BottomBar.TAB_PRINT);
     }
 
     /** 连接状态圆点：灰=未配置、橙=连接中、绿=已连接、红=失败。 */
@@ -47,29 +64,6 @@ public class MainActivity extends Activity {
             return;
         }
         dotConnection.setBackgroundTintList(ColorStateList.valueOf(getColor(colorRes)));
-    }
-
-    private void showLocalVersion() {
-        if (tvUpdateDesc != null) {
-            tvUpdateDesc.setText(getString(R.string.app_update_desc, localVersionName()));
-        }
-    }
-
-    private String localVersionName() {
-        try {
-            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName == null ? "?" : pi.versionName;
-        } catch (Exception e) {
-            return "?";
-        }
-    }
-
-    private int localVersionCode() {
-        try {
-            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
-        } catch (Exception e) {
-            return 0;
-        }
     }
 
     private String modeLabel() {
@@ -97,12 +91,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         bindMode();
-        showLocalVersion();
         connect(true);
-        if (!updateChecked) {
-            updateChecked = true;
-            checkUpdate(false);
-        }
+        loadRecentJobs();
     }
 
     private String healthStatus() throws Exception {
@@ -159,72 +149,65 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /**
-     * 检查服务端内置 APK 的版本。manual=true 时无论结果都给反馈（主页「应用更新」）。
-     */
-    private void checkUpdate(final boolean manual) {
+    // ---------------- 最近任务 ----------------
+
+    private void loadRecentJobs() {
         if (!api.getConfig().isConfigured()) {
-            if (manual) {
-                showLocalVersion();
-                Toast.makeText(this, "请先在设置中填写服务地址与密钥", Toast.LENGTH_SHORT).show();
-            }
+            tvRecentEmpty.setText("未配置服务，连接后显示最近任务");
             return;
-        }
-        if (manual) {
-            tvUpdateDesc.setText(getString(R.string.update_checking));
         }
         new Thread(() -> {
             try {
-                final String localName = localVersionName();
-                String r = api.request("/api/app/version?current=" + localVersionCode(), "GET", null);
-                JSONObject o = new JSONObject(r);
-                if (!o.optBoolean("update_available", false)) {
-                    main.post(() -> {
-                        showLocalVersion();
-                        if (manual) {
-                            Toast.makeText(this, getString(R.string.up_to_date, localName),
-                                    Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                    return;
-                }
-                final String versionName = o.optString("version_name", "");
-                final String changelog = o.optString("changelog", "");
-                final StringBuilder msg = new StringBuilder("发现新版本 v")
-                        .append(versionName).append("（当前 v").append(localName).append("）");
-                if (!changelog.isEmpty()) {
-                    msg.append("\n\n更新说明：\n").append(changelog);
-                }
-                main.post(() -> {
-                    showLocalVersion();
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("版本更新")
-                            .setMessage(msg.toString())
-                            .setPositiveButton("立即更新", (d, w) ->
-                                    startActivity(new Intent(MainActivity.this, UpdateActivity.class)))
-                            .setNegativeButton("稍后", null)
-                            .show();
-                });
-            } catch (Exception e) {
-                final String err = e.getMessage() == null ? e.toString() : e.getMessage();
-                main.post(() -> {
-                    showLocalVersion();
-                    if (manual) {
-                        Toast.makeText(this, getString(R.string.update_failed, err),
-                                Toast.LENGTH_LONG).show();
+                JSONObject o = new JSONObject(api.request("/api/jobs?limit=3", "GET", null));
+                JSONArray arr = o.optJSONArray("jobs");
+                final List<JSONObject> items = new ArrayList<>();
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        items.add(arr.optJSONObject(i));
                     }
-                });
+                }
+                main.post(() -> renderRecent(items));
+            } catch (Exception e) {
+                main.post(() -> tvRecentEmpty.setText("任务加载失败"));
             }
         }).start();
+    }
+
+    private void renderRecent(java.util.List<JSONObject> items) {
+        recentContainer.removeAllViews();
+        if (items.isEmpty()) {
+            tvRecentEmpty.setVisibility(View.VISIBLE);
+            recentContainer.addView(tvRecentEmpty);
+            return;
+        }
+        LayoutInflater inf = getLayoutInflater();
+        for (JSONObject j : items) {
+            View row = inf.inflate(R.layout.list_item_job, recentContainer, false);
+            String status = j.optString("status", "");
+            String filename = j.optString("filename", j.optString("job_name", ""));
+            ((TextView) row.findViewById(R.id.tv_job_name))
+                    .setText(filename.isEmpty() ? "任务" : filename);
+            ((TextView) row.findViewById(R.id.tv_job_meta))
+                    .setText(JobsActivity.typeLabel(j.optString("type", "")) + " · "
+                            + "×" + j.optInt("copies", 1) + " · "
+                            + JobsActivity.shortTime(j.optString("created_at", "")));
+            TextView chip = row.findViewById(R.id.tv_job_status);
+            chip.setText(JobsActivity.statusLabel(status));
+            try {
+                int[] pair = JobsActivity.statusColors(status);
+                chip.setTextColor(getColor(pair[0]));
+                GradientDrawable bg = (GradientDrawable) chip.getBackground().mutate();
+                bg.setColor(getColor(pair[1]));
+            } catch (Exception ignored) {
+            }
+            row.setOnClickListener(v -> BottomBar.switchTo(this, BottomBar.TAB_JOBS));
+            recentContainer.addView(row);
+        }
     }
 
     @Override
     protected void onDestroy() {
         api.shutdown();
         super.onDestroy();
-    }
-
-    private void go(Class<? extends Activity> cls) {
-        startActivity(new Intent(this, cls));
     }
 }

@@ -42,6 +42,13 @@
     <string name="cancel_job">取消任务</string>
     <string name="loading">加载中…</string>
     <string name="not_configured">请先在设置中填写服务地址与密钥</string>
+    <string name="quick_print">快捷打印</string>
+    <string name="quick_print_file">选择文件并打印</string>
+    <string name="quick_print_text">打印文字</string>
+    <string name="recent_jobs">最近任务</string>
+    <string name="no_recent_jobs">还没有打印任务</string>
+    <string name="view_all_jobs">查看全部任务</string>
+    <string name="section_manage">管理</string>
     <string name="update_title">版本更新</string>
     <string name="update_subtitle">从服务端下载并安装最新版</string>
     <string name="install_now">安装更新</string>
