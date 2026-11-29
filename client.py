@@ -3,7 +3,7 @@
 """调用端示例（V1.2）—— 纯标准库，支持异步状态查询与幂等提交。
 
 配置（环境变量）:
-  PRINT_SERVER_URL  服务地址，如 https://print.example.com 或 http://192.168.1.10:18080
+  PRINT_SERVER_URL  服务地址，如 https://print.example.com 或 http://192.168.1.10:28090
   PRINT_API_KEY     服务密钥
 
 用法:
@@ -30,7 +30,7 @@ import sys
 import urllib.error
 import urllib.request
 
-URL = os.getenv("PRINT_SERVER_URL", "http://127.0.0.1:18080").rstrip("/")
+URL = os.getenv("PRINT_SERVER_URL", "http://127.0.0.1:28090").rstrip("/")
 KEY = os.getenv("PRINT_API_KEY", "")
 
 

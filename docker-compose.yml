@@ -8,18 +8,18 @@ services:
     container_name: home-print-server
     restart: unless-stopped
 
-    # 飞牛 NAS 宿主机端口 18080 -> 容器 8080
-    # 外网访问时，在路由器/飞牛反向代理里把 18080 映射出去
+    # 飞牛 NAS 宿主机端口 28090 -> 容器 8080
+    # 外网访问时，在路由器/飞牛反向代理里把 28090 映射出去
     ports:
-      - "18080:8080"
+      - "28090:8080"
 
     environment:
       # 【必改】访问密钥，建议用 openssl rand -hex 24 生成
-      API_KEY: "CHANGE_ME_USE_A_LONG_RANDOM_STRING"
+      API_KEY: "REDACTED"
       # 密钥轮换期间可临时保留旧密钥，为空表示不启用
-      API_KEY_PREVIOUS: ""
+      API_KEY_PREVIOUS: "REDACTED"
       # V1.1 兼容：是否允许 ?key= 传密钥；公网建议设为 false
-      ALLOW_QUERY_KEY: "true"
+      ALLOW_QUERY_KEY: "false"
 
       # CUPS 队列名与打印机地址
       PRINTER_NAME: "homeprinter"

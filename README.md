@@ -140,11 +140,11 @@ docker compose up -d
 ### 4. 验证
 
 ```bash
-curl http://NAS的IP:18080/health
+curl http://NAS的IP:28090/health
 # 期望：{"status":"ok"}
 ```
 
-浏览器打开 `http://NAS的IP:18080/?key=你的密钥`，可以手动上传文件打印。
+浏览器打开 `http://NAS的IP:28090/`，在页面里输入 API Key 即可手动上传打印。页面鉴权通过请求头传递密钥，无需在 URL 里带 `?key=`，`ALLOW_QUERY_KEY=false` 时也能正常使用。
 
 > 私有仓库需要先在 NAS 上登录：`docker login ghcr.io -u 用户名 -p TOKEN`（token 需 `read:packages` 权限）。公开仓库可直接拉取。
 
@@ -155,7 +155,7 @@ curl http://NAS的IP:18080/health
 ### 打印文字
 
 ```bash
-curl -X POST http://NAS的IP:18080/api/print \
+curl -X POST http://NAS的IP:28090/api/print \
   -H 'X-API-Key: 你的密钥' \
   -H 'Content-Type: application/json' \
   -d '{"type":"text","content":"你好，远程打印测试\n第二行","encoding":"raw","copies":1}'
@@ -170,13 +170,13 @@ curl -X POST http://NAS的IP:18080/api/print \
 ### 查询任务状态
 
 ```bash
-curl -H 'X-API-Key: 你的密钥' http://NAS的IP:18080/api/jobs/a1b2c3...
+curl -H 'X-API-Key: 你的密钥' http://NAS的IP:28090/api/jobs/a1b2c3...
 ```
 
 ### 打印文件（content 为 base64）
 
 ```bash
-curl -X POST http://NAS的IP:18080/api/print \
+curl -X POST http://NAS的IP:28090/api/print \
   -H 'X-API-Key: 你的密钥' \
   -H 'Content-Type: application/json' \
   -d '{"type":"file","content":"<base64>","filename":"合同.pdf","duplex":"long_edge"}'
@@ -185,9 +185,9 @@ curl -X POST http://NAS的IP:18080/api/print \
 ### 使用示例脚本
 
 ```bash
-PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.py text "测试内容"
-PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.py file ./合同.pdf
-PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.py printers
+PRINT_SERVER_URL=http://NAS的IP:28090 PRINT_API_KEY=你的密钥 python client.py text "测试内容"
+PRINT_SERVER_URL=http://NAS的IP:28090 PRINT_API_KEY=你的密钥 python client.py file ./合同.pdf
+PRINT_SERVER_URL=http://NAS的IP:28090 PRINT_API_KEY=你的密钥 python client.py printers
 ```
 
 ### 其他接口
@@ -212,7 +212,7 @@ PRINT_SERVER_URL=http://NAS的IP:18080 PRINT_API_KEY=你的密钥 python client.
 防止网络重试造成重复打印，加上 `Idempotency-Key`：
 
 ```bash
-curl -X POST http://NAS的IP:18080/api/print \
+curl -X POST http://NAS的IP:28090/api/print \
   -H 'X-API-Key: 你的密钥' \
   -H 'Idempotency-Key: order-12345' \
   -H 'Content-Type: application/json' \
@@ -223,7 +223,7 @@ curl -X POST http://NAS的IP:18080/api/print \
 
 ## 四、外网访问与安全建议
 
-最简要方式：路由器把 WAN 端口 18080 转发到 NAS 的 18080。
+最简要方式：路由器把 WAN 端口 28090 转发到 NAS 的 28090。
 
 **更推荐**用 Cloudflare Tunnel 或飞牛自带的内网穿透，不直接暴露端口。公网开放前务必：
 
@@ -245,11 +245,11 @@ curl -X POST http://NAS的IP:18080/api/print \
 ```bash
 # 查询版本（current=手机上已装版本的 versionCode）
 curl -H 'X-API-Key: 你的密钥' \
-  'http://NAS的IP:18080/api/app/version?current=1'
+  'http://NAS的IP:28090/api/app/version?current=1'
 
 # 下载 APK
 curl -H 'X-API-Key: 你的密钥' \
-  -o 家庭打印.apk 'http://NAS的IP:18080/api/app/download'
+  -o 家庭打印.apk 'http://NAS的IP:28090/api/app/download'
 ```
 
 Web 管理页（`/?key=你的密钥`）顶部也有「下载 APK」按钮。
@@ -258,7 +258,7 @@ Web 管理页（`/?key=你的密钥`）顶部也有「下载 APK」按钮。
 
 **发新版本**：递增 `android/app/build.gradle` 的 `versionCode`，在 `apk/CHANGELOG.md` 加对应版本说明，然后正常提交推送；等 APK 与镜像都构建完，NAS 上 `docker compose pull && docker compose up -d`，老版 App 打开即会提示更新。
 
-**手机配置**：App 里填服务地址（如 `http://192.0.2.10:18080` 或公网地址）和 API 密钥，与 `docker-compose.yml` 一致。手机和 NAS 需网络互通。
+**手机配置**：App 里填服务地址（如 `http://192.0.2.10:28090` 或公网地址）和 API 密钥，与 `docker-compose.yml` 一致。手机和 NAS 需网络互通。
 
 详细构建方式与排错见 [`android/README.md`](android/README.md)。
 

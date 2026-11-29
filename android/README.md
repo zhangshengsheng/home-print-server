@@ -44,7 +44,7 @@ gradlew.bat assembleDebug    # Windows
 
 1. 把 APK 传到 Android 手机（minSdk 24，即 Android 7.0+）安装。
 2. 打开 App → **服务器设置**：
-   - 服务地址：如 `http://192.0.2.10:18080`（手机与 NAS 在同一 WiFi），或公网地址 / 内网穿透地址
+   - 服务地址：如 `http://192.0.2.10:28090`（手机与 NAS 在同一 WiFi），或公网地址 / 内网穿透地址
    - API 密钥：与 `docker-compose.yml` 中 `API_KEY` 一致
    - 打印机：留空用服务端默认队列
 3. 点「测试连接」，看到 `{"status":"ok"}` 即配置成功。

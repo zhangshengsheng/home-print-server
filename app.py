@@ -91,7 +91,7 @@ const $=id=>document.getElementById(id);
 $('type').onchange=e=>{const t=e.target.value;$('textbox').style.display=t==='text'?'':'none';$('filebox').style.display=t==='file'?'':'none';$('rawbox').style.display=t==='raw'?'':'none';};
 const b64=s=>btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 function hexToBytes(h){h=h.replace(/[\\s,]/g,'');if(h.length%2)throw Error('十六进制长度必须为偶数');const a=new Uint8Array(h.length/2);for(let i=0;i<a.length;i++)a[i]=parseInt(h.substr(i*2,2),16);return a;}
-async function req(path,opts={}){const k=$('key').value.trim();const r=await fetch(path+'?key='+encodeURIComponent(k),opts);const j=await r.json();if(!r.ok)throw Error((j.error&&j.error.message)||JSON.stringify(j));return j;}
+async function req(path,opts={}){const k=$('key').value.trim();opts.headers=Object.assign({},opts.headers||{},{'X-API-Key':k});const r=await fetch(path,opts);const j=await r.json();if(!r.ok)throw Error((j.error&&j.error.message)||JSON.stringify(j));return j;}
 function bytesToB64(bs){let s='';for(let i=0;i<bs.length;i+=32768)s+=String.fromCharCode(...bs.subarray(i,i+32768));return btoa(s);}
 $('submit').onclick=async()=>{
  const msg=$('msg');msg.textContent='提交中…';msg.className='';
@@ -113,7 +113,7 @@ $('refresh').onclick=loadJobs;
 $('devbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/device/status'),null,2);};
 $('capbtn').onclick=async()=>{$('extra').textContent=JSON.stringify(await req('/api/printers/'+(($('printer').value.trim()||'homeprinter'))+'/capabilities'),null,2);};
 async function loadApk(){try{const d=await req('/api/app/version');$('apkver').textContent=d.available?('v'+d.version_name+'（'+Math.round(d.size/1024)+' KB，'+d.sha256.slice(0,12)+'…）'):'未内置';
-$('apkdl').onclick=()=>{window.location.href='/api/app/download?key='+encodeURIComponent($('key').value.trim());};}catch(e){$('apkver').textContent='不可用';}}
+$('apkdl').onclick=async()=>{try{const k=$('key').value.trim();const r=await fetch('/api/app/download',{headers:{'X-API-Key':k}});if(!r.ok){const j=await r.json().catch(()=>({}));throw Error((j.error&&j.error.message)||('HTTP '+r.status));}const b=await r.blob();const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=(r.headers.get('Content-Disposition','').match(/filename="([^"]+)"/)||[])[1]||'home-print.apk';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(u);}catch(e){$('apkver').textContent='下载失败：'+e.message;}};}catch(e){$('apkver').textContent='不可用';}}
 loadJobs();loadApk();setInterval(loadJobs,15000);
 </script></body></html>"""
 
@@ -204,10 +204,12 @@ class Handler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "components": {"api": "ok", "database": "ok", "scheduler": "ok"},
                 })
+            # 首页是不含密钥的静态表单，放行；密钥只在 API 请求头中传递，
+            # 这样即使 ALLOW_QUERY_KEY=false，浏览器也能打开界面并正常调用。
+            if method == "GET" and path in ("/", "/favicon.ico"):
+                return self._html(INDEX_HTML if path == "/" else "")
             self._guard(query)
 
-            if method == "GET" and path == "/":
-                return self._html(INDEX_HTML)
             if method == "GET" and path == "/api/system/status":
                 return self._send(200, self._system_status())
             if method == "GET" and path == "/api/app/version":
