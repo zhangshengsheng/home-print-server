@@ -32,53 +32,74 @@ public class ApiClient {
         return config;
     }
 
-    /** 同步请求（应在子线程调用） */
+    /** 同步请求（应在子线程调用）。429 时按 Retry-After 退避后自动重试一次。 */
     public String request(String path, String method, JSONObject body) throws Exception {
         if (!config.isConfigured()) {
             throw new IllegalStateException("请先在设置中填写服务地址与密钥");
         }
         String urlStr = config.getUrl() + path;
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(120000);
-        conn.setRequestProperty("X-API-Key", config.getKey());
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        conn.setDoInput(true);
-
         byte[] payload = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
-        if (payload != null) {
-            conn.setDoOutput(true);
-            conn.setFixedLengthStreamingMode(payload.length);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload);
-                os.flush();
-            }
-        }
-
-        int code;
-        String response;
-        try {
-            code = conn.getResponseCode();
-            InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            response = is == null ? "" : readAll(is);
-        } finally {
-            conn.disconnect();
-        }
-
-        if (code >= 400) {
-            try {
-                JSONObject err = new JSONObject(response).optJSONObject("error");
-                if (err != null) {
-                    String c = err.optString("code", "");
-                    String m = err.optString("message", "");
-                    throw new ApiException(code, c, m);
+        for (int attempt = 0; ; attempt++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(120000);
+            conn.setRequestProperty("X-API-Key", config.getKey());
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setDoInput(true);
+            if (payload != null) {
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(payload.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                    os.flush();
                 }
-            } catch (org.json.JSONException ignored) {
             }
-            throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(response, 200));
+
+            int code;
+            String response;
+            try {
+                code = conn.getResponseCode();
+                InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                response = is == null ? "" : readAll(is);
+            } finally {
+                conn.disconnect();
+            }
+
+            // 429 限流：服务端在处理前拒绝，重试不会重复提交；每请求最多退避重试一次，
+            // 配合服务端突发桶把设备页 6 个并发请求平滑掉（远程直连时公网档突发小）。
+            if (code == 429 && attempt == 0) {
+                Thread.sleep(backoffMillis(conn));
+                continue;
+            }
+
+            if (code >= 400) {
+                try {
+                    JSONObject err = new JSONObject(response).optJSONObject("error");
+                    if (err != null) {
+                        String c = err.optString("code", "");
+                        String m = err.optString("message", "");
+                        throw new ApiException(code, c, m);
+                    }
+                } catch (org.json.JSONException ignored) {
+                }
+                throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(response, 200));
+            }
+            return response;
         }
-        return response;
+    }
+
+    /** 读取 Retry-After 头（秒），缺省 2s，封顶 15s，避免超长等待卡住界面。 */
+    private static long backoffMillis(HttpURLConnection conn) {
+        String ra = conn.getHeaderField("Retry-After");
+        long seconds = 2;
+        if (ra != null) {
+            try {
+                seconds = Math.max(1, Long.parseLong(ra.trim()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return Math.min(seconds, 15) * 1000L;
     }
 
     /** 带进度的二进制下载（用于 APK 更新），应在子线程调用 */
@@ -125,35 +146,44 @@ public class ApiClient {
         void onProgress(int percent, long downloaded, long total);
     }
 
-    /** 同步下载二进制内容（用于服务端预览页图片），应在子线程调用 */
+    /** 同步下载二进制内容（用于服务端预览页图片）；429 退避后自动重试一次。 */
     public byte[] downloadBytes(String path) throws Exception {
         if (!config.isConfigured()) {
             throw new IllegalStateException("请先在设置中填写服务地址与密钥");
         }
-        HttpURLConnection conn = (HttpURLConnection) new URL(config.getUrl() + path).openConnection();
-        conn.setRequestMethod("GET");
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(60000);
-        conn.setRequestProperty("X-API-Key", config.getKey());
-        conn.setDoInput(true);
-        try {
-            int code = conn.getResponseCode();
-            InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (code >= 400) {
-                String msg = is == null ? "" : readAll(is);
-                throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(msg, 200));
-            }
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[16 * 1024];
-            int n;
-            try (InputStream in = is) {
-                while ((n = in.read(buf)) > 0) {
-                    bos.write(buf, 0, n);
+        for (int attempt = 0; ; attempt++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(config.getUrl() + path).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setRequestProperty("X-API-Key", config.getKey());
+            conn.setDoInput(true);
+            try {
+                int code = conn.getResponseCode();
+                // 多页预览会连续拉取页图，429 时退避重试一次（finally 会断开连接）
+                if (code == 429 && attempt == 0) {
+                    long wait = backoffMillis(conn);
+                    conn.disconnect();
+                    Thread.sleep(wait);
+                    continue;
                 }
+                InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                if (code >= 400) {
+                    String msg = is == null ? "" : readAll(is);
+                    throw new ApiException(code, "http_error", "HTTP " + code + ": " + safe(msg, 200));
+                }
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                try (InputStream in = is) {
+                    while ((n = in.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                    }
+                }
+                return bos.toByteArray();
+            } finally {
+                conn.disconnect();
             }
-            return bos.toByteArray();
-        } finally {
-            conn.disconnect();
         }
     }
 
