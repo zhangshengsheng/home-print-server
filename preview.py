@@ -139,7 +139,8 @@ def _safe_pixmap(page, dpi: int):
     return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
 
 
-def _analyze(pid: str, filename: str, src: Path, kind: str, size: int) -> dict:
+def _analyze(pid: str, filename: str, src: Path, kind: str, size: int,
+             orientation: str = "") -> dict:
     sha = hashlib.sha256(src.read_bytes()).hexdigest()
     created = _now()
     expires = created + timedelta(hours=config.PREVIEW_TTL_HOURS)
@@ -188,21 +189,30 @@ def _analyze(pid: str, filename: str, src: Path, kind: str, size: int) -> dict:
     elif kind == "image":
         meta["page_count"] = 1
         # 图片打印默认按 A4 适配，所以预览纸张按 A4 报告，另附原始像素与物理尺寸
+        iw, ih = 0.0, 0.0
         if fitz:
             try:
                 d = fitz.open(str(src))
                 try:
                     r = d.load_page(0).rect
+                    iw, ih = float(r.width), float(r.height)
                     meta["native_size_mm"] = {
-                        "width_mm": round(r.width * MM_PER_PT, 1),
-                        "height_mm": round(r.height * MM_PER_PT, 1),
+                        "width_mm": round(iw * MM_PER_PT, 1),
+                        "height_mm": round(ih * MM_PER_PT, 1),
                     }
                 finally:
                     d.close()
             except Exception:
                 pass
         meta["format"] = "image"
-        meta["orientation"] = "portrait"
+        # F-56：按图片宽高自动判定版向（宽 > 高 → 横版），orientation 参数可覆盖
+        auto = "landscape" if iw > ih else "portrait"
+        meta["orientation_auto"] = auto
+        meta["orientation"] = orientation if orientation in ("portrait", "landscape") else auto
+        meta["pdf_orientation"] = meta["orientation"]
+        meta["page_size"] = ({"width_mm": A4_MM[1], "height_mm": A4_MM[0]}
+                             if meta["pdf_orientation"] == "landscape"
+                             else {"width_mm": A4_MM[0], "height_mm": A4_MM[1]})
     else:
         raise PreviewError("unsupported_format",
                            "仅支持 PDF 与图片（PNG/JPG/BMP/GIF/TIFF/WebP）预览；"
@@ -237,7 +247,10 @@ def _count_client(client: str) -> int:
     return n
 
 
-def create(filename: str, data: bytes, client: str = "") -> dict:
+def create(filename: str, data: bytes, client: str = "", orientation: str = "") -> dict:
+    if orientation and orientation not in ("portrait", "landscape"):
+        raise PreviewError("invalid_parameter",
+                           "orientation 仅支持 portrait / landscape", 400)
     if not data:
         raise PreviewError("invalid_parameter", "文件内容为空", 400)
     if len(data) > config.PREVIEW_MAX_FILE_MB * 1024 * 1024:
@@ -269,7 +282,8 @@ def create(filename: str, data: bytes, client: str = "") -> dict:
         src = d / ("source" + ext)
         src.write_bytes(data)
         try:
-            meta = _analyze(pid, filename or src.name, src, kind, len(data))
+            meta = _analyze(pid, filename or src.name, src, kind, len(data),
+                            orientation=orientation)
         except Exception:
             shutil.rmtree(d, ignore_errors=True)
             raise
@@ -396,6 +410,8 @@ def document_pdf(pid: str) -> tuple[bytes, str]:
     """返回给打印/下载用的 PDF。图片会按 A4 排版成 PDF，PDF 原样返回。
 
     V1.4 F-49：图片任务提交打印时固定使用这份 PDF（所见即所印）。
+    V1.6 F-56：图片按 meta.pdf_orientation 自动选择横/竖版 A4，
+    meta.json 由 _analyze 生成（orientation 参数可覆盖自动判定）。
     """
     meta = get(pid)
     src = Path(meta["source_path"])
@@ -406,9 +422,11 @@ def document_pdf(pid: str) -> tuple[bytes, str]:
     out = _root(pid) / "document.pdf"
     if not out.exists():
         try:
+            landscape = meta.get("pdf_orientation", "portrait") == "landscape"
+            pw, ph = (842.0, 595.0) if landscape else (595.0, 842.0)  # A4 @72dpi
             with _RENDER_SEM:
                 doc = fitz.open()
-                page = doc.new_page(width=595, height=842)  # A4 @72dpi
+                page = doc.new_page(width=pw, height=ph)
                 img = fitz.open(str(src))
                 try:
                     rect = img.load_page(0).rect
@@ -416,11 +434,11 @@ def document_pdf(pid: str) -> tuple[bytes, str]:
                 finally:
                     img.close()
                 margin = 18.0
-                avail_w, avail_h = 595 - margin * 2, 842 - margin * 2
+                avail_w, avail_h = pw - margin * 2, ph - margin * 2
                 scale = min(avail_w / max(iw, 1), avail_h / max(ih, 1))
                 w, h = iw * scale, ih * scale
-                x0 = (595 - w) / 2
-                y0 = (842 - h) / 2
+                x0 = (pw - w) / 2
+                y0 = (ph - h) / 2
                 page.insert_image(fitz.Rect(x0, y0, x0 + w, y0 + h), filename=str(src))
                 with _LOCK:
                     doc.save(str(out))

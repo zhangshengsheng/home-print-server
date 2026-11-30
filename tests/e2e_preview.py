@@ -68,12 +68,13 @@ def make_pdf(pages=3):
     return data
 
 
-def make_png():
+def make_png(portrait=False):
     try:
         import fitz
     except Exception:
         return None
-    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 160, 100))
+    w, h = (100, 160) if portrait else (160, 100)
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, w, h))
     pix.set_rect(pix.irect, (40, 120, 200))
     return pix.tobytes("png")
 
@@ -196,8 +197,31 @@ def main():
                 "filename": "扫描.png",
                 "content": base64.b64encode(png_data).decode()})
             check("图片预览 201", st == 201, (st, im))
-            check("图片按 1 页 + A4 报告", im.get("page_count") == 1
-                  and im.get("page_size", {}).get("width_mm") == 210, im)
+            check("图片按 1 页 + 横图自动横版(F-56)", im.get("page_count") == 1
+                  and im.get("orientation") == "landscape"
+                  and im.get("page_size", {}).get("width_mm") == 297, im)
+            png_p = make_png(portrait=True)
+            if png_p:
+                st, im2 = call("/api/preview", "POST", {
+                    "filename": "竖图.png",
+                    "content": base64.b64encode(png_p).decode()})
+                check("竖图自动竖版(F-56)", st == 201
+                      and im2.get("orientation") == "portrait"
+                      and im2.get("page_size", {}).get("height_mm") == 297, im2)
+                call(f"/api/preview/{im2.get('preview_id')}", "DELETE")
+                st, im3 = call("/api/preview", "POST", {
+                    "filename": "覆盖.png",
+                    "content": base64.b64encode(png_p).decode(),
+                    "orientation": "landscape"})
+                check("orientation 参数覆盖(F-56)", st == 201
+                      and im3.get("orientation") == "landscape"
+                      and im3.get("orientation_auto") == "portrait", im3)
+                call(f"/api/preview/{im3.get('preview_id')}", "DELETE")
+            st, imbad = call("/api/preview", "POST", {
+                "filename": "扫描.png",
+                "content": base64.b64encode(png_data).decode(),
+                "orientation": "diagonal"})
+            check("非法 orientation 返回 400", st == 400, st)
             st, ipdf = call(f"/api/preview/{im.get('preview_id')}/document.pdf")
             check("图片可转 PDF 供打印", st == 200 and ipdf[:5] == b"%PDF-", st)
 

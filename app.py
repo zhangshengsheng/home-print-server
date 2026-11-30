@@ -714,8 +714,11 @@ class Handler(BaseHTTPRequestHandler):
             data = base64.b64decode(str(payload.get("content", "")), validate=True)
         except (binascii.Error, ValueError):
             raise invalid_parameter("content 不是合法 base64")
+        # F-56：orientation 参数可覆盖图片横竖自动判定（portrait/landscape，留空自动）
+        orientation = str(payload.get("orientation", "")).strip().lower()
         try:
-            meta = preview.create(filename, data, client=getattr(self, "_client_ip", ""))
+            meta = preview.create(filename, data, client=getattr(self, "_client_ip", ""),
+                                  orientation=orientation)
         except preview.PreviewError as e:
             raise ApiError(e.status, e.code, e.message, e.extra)
         log(f"预览 {meta['preview_id']} 已创建：{filename} "
