@@ -1497,6 +1497,7 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
     try {
       const system = await api("/api/system/status");
       state.connected = true;
+      unlockGate();  // 保存的密钥有效：直接揭开门禁，不需要再输一遍
       setConn("online", "服务在线");
       startPolling();
       await loadAll(system);
