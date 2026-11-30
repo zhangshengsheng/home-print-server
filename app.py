@@ -12,6 +12,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 import platform
 import re
@@ -27,8 +28,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import archive
 import backup
+import captcha
 import config
 import inkmonitor as ink
+import ipgeo
 import printer
 import preview
 import security
@@ -67,9 +70,13 @@ def with_print_defaults(params: dict) -> dict:
 limiter = security.RateLimiter(config.RATE_LIMIT_PER_MINUTE, config.RATE_LIMIT_BURST)
 public_limiter = security.RateLimiter(config.PUBLIC_RATE_LIMIT_PER_MINUTE,
                                       config.PUBLIC_RATE_LIMIT_BURST)
+# F-58：累计鉴权失败达 AUTH_FAIL_LIMIT 次 → 永久封禁（落库持久化，重启不失效）
 login_guard = security.LoginGuard(config.AUTH_FAIL_LIMIT,
                                   config.AUTH_FAIL_WINDOW_SECONDS,
-                                  config.AUTH_BAN_SECONDS)
+                                  ban_hook=store.add_banned_ip)
+login_guard.load_banned(store.list_banned_ips())
+# F-59：访问记录节流（同一 IP 60 秒内多次访问只落库一次，避免高频写库）
+_seen_throttle: dict[str, float] = {}
 STARTED_AT = time.monotonic()
 _scan_capabilities: dict = {"probed_at": None, "protocols": {}, "note": "尚未探测"}
 _scan_lock = threading.Lock()
@@ -425,10 +432,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guard(self, query: dict):
         ip, is_public = self._context()
+        self._track_visit(ip)
         # 防爆破：被临时封禁的来源直接 429
         login_guard.check(ip)
         if not self._authorized(query, ip, is_public):
-            login_guard.record_failure(ip)
+            # 只有确实提交了密钥（提交错误）才计为爆破失败；
+            # 公网未带密钥属于门禁常态（首次访问页面），由限流挡量、不计失败
+            has_key = bool(self.headers.get("X-API-Key", "")) or bool(
+                config.ALLOW_QUERY_KEY
+                and not (is_public and config.PUBLIC_DENY_QUERY_KEY)
+                and (query.get("key") or [""])[0])
+            if has_key:
+                login_guard.record_failure(ip)
             log(f"安全：鉴权失败 ip={ip} 公网={is_public} path={self.path}")
             raise unauthorized()
         login_guard.clear(ip)
@@ -436,6 +451,60 @@ class Handler(BaseHTTPRequestHandler):
         (public_limiter if is_public else limiter).check(self._client_key())
         self._is_public = is_public
         self._client_ip = ip
+
+    def _throttle_gate(self):
+        """门禁接口（captcha/auth-verify）不走密钥鉴权，仅按来源限流防刷。"""
+        ip, is_public = self._context()
+        self._track_visit(ip)
+        (public_limiter if is_public else limiter).check(ip)
+        self._client_ip = ip
+
+    def _track_visit(self, ip: str):
+        """F-59：记录访问 IP（60 秒节流，失败不影响请求处理）。"""
+        now = time.monotonic()
+        if now - _seen_throttle.get(ip, 0) < 60:
+            return
+        _seen_throttle[ip] = now
+        if len(_seen_throttle) > 10000:
+            _seen_throttle.clear()
+        try:
+            store.touch_seen_ip(ip)
+        except Exception:
+            pass
+
+    def _auth_verify(self) -> dict:
+        """Web 门禁验证：校验密钥；失败次数达阈值后强制先过验证码。
+
+        与 /api/* 的常规鉴权共用 login_guard 失败计数：
+        - 累计错 CAPTCHA_FAIL_THRESHOLD 次后，必须携带有效验证码才校验密钥；
+        - 验证码一次性（防重放），验证码错误同样计一次失败，累计达 AUTH_FAIL_LIMIT 次永久封禁。
+        """
+        payload = self._body(max_mb=0.1)
+        key = str(payload.get("key", ""))
+        ip = getattr(self, "_client_ip", self.client_address[0])
+        login_guard.check(ip)
+        need_captcha = login_guard.fail_count(ip) >= config.CAPTCHA_FAIL_THRESHOLD
+        if need_captcha:
+            if not captcha.verify(str(payload.get("captcha_id", "")),
+                                  str(payload.get("captcha_code", ""))):
+                login_guard.record_failure(ip)
+                log(f"安全：门禁验证码错误 ip={ip}")
+                raise ApiError(403, "captcha_invalid",
+                               "验证码错误，请输入新验证码后重试",
+                               {"captcha_required": True})
+        key_ok = bool(key) and (
+            hmac.compare_digest(key, config.API_KEY)
+            or bool(config.API_KEY_PREVIOUS) and hmac.compare_digest(key, config.API_KEY_PREVIOUS)
+        )
+        if not key_ok:
+            login_guard.record_failure(ip)
+            log(f"安全：门禁密钥错误 ip={ip}")
+            raise ApiError(401, "unauthorized", "API Key 不正确",
+                           {"captcha_required":
+                            login_guard.fail_count(ip) >= config.CAPTCHA_FAIL_THRESHOLD})
+        login_guard.clear(ip)
+        log(f"安全：门禁验证通过 ip={ip}")
+        return {"ok": True}
 
     def _handle(self, method: str):
         parsed = urlparse(self.path)
@@ -457,6 +526,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(204)
                 self.end_headers()
                 return
+            # ---- Web 门禁（免鉴权但限流）：先验密钥再看页面；错 3 次强制验证码 ----
+            if method == "GET" and path == "/api/captcha":
+                self._throttle_gate()
+                return self._send(200, captcha.new())
+            if method == "POST" and path == "/api/auth/verify":
+                self._throttle_gate()
+                return self._send(200, self._auth_verify())
             self._guard(query)
 
             if method == "GET" and path == "/api/system/status":
@@ -603,6 +679,30 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and m:
                 payload = self._body(max_mb=1)
                 return self._send(200, backup.verify(str(payload.get("dir", "")).strip()))
+            # F-58：封禁 IP 管理（查看 / 手动封禁 / 解封）
+            if method == "GET" and path == "/api/admin/bans":
+                bans = store.list_banned_ips()
+                for b in bans:  # 封禁列表顺带带上已缓存的归属地
+                    geo = store.get_geo(b["ip"])
+                    if geo:
+                        b["geo"] = {k: geo.get(k) for k in
+                                    ("country", "region", "city", "isp", "source")}
+                return self._send(200, {
+                    "bans": bans,
+                    "threshold": config.AUTH_FAIL_LIMIT,
+                    "window_seconds": config.AUTH_FAIL_WINDOW_SECONDS,
+                })
+            if method == "POST" and path == "/api/admin/bans":
+                return self._send(200, self._ban_ip_body())
+            m = re.fullmatch(r"/api/admin/bans/([^/]+)", path)
+            if method == "DELETE" and m:
+                return self._send(200, self._unban_ip(unquote(m.group(1))))
+            # F-59：访问 IP 列表与归属地查询
+            if method == "GET" and path == "/api/admin/ips":
+                return self._send(200, {"ips": store.list_seen_ips(200),
+                                        "enabled": config.IP_GEO_ENABLED})
+            if method == "POST" and path == "/api/admin/ips/lookup":
+                return self._send(200, self._ip_lookup())
             if method == "GET" and path.startswith("/api/scan/"):
                 return self._send(200, self._job_detail(unquote(path[len("/api/scan/"):]), expect_scan=True))
             m = re.fullmatch(r"/api/printers/([^/]+)/capabilities", path)
@@ -1173,6 +1273,53 @@ class Handler(BaseHTTPRequestHandler):
             raise invalid_job_state("确认失败，任务状态已变化")
         log(f"任务 {jid} 人工确认 → {decision}（{note or '无备注'}）")
         return {"job_id": jid, "status": decision, "confirmed": True}
+
+    # ---- 封禁 IP 管理（F-58）----
+    def _ban_ip_body(self) -> dict:
+        payload = self._body(max_mb=0.1)
+        ip = str(payload.get("ip", "")).strip()
+        note = str(payload.get("note", "")).strip()[:200]
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            raise invalid_parameter("ip 不是合法的 IP 地址")
+        newly = login_guard.ban(ip, note or "手动封禁")
+        store.add_banned_ip(ip, note or "手动封禁")  # 幂等 upsert，保证备注一致
+        log(f"安全：IP {ip} 手动封禁（{note or '无备注'}）")
+        return {"ip": ip, "banned": True, "already_banned": not newly}
+
+    def _unban_ip(self, ip: str) -> dict:
+        removed_db = store.remove_banned_ip(ip)
+        removed_mem = login_guard.unban(ip)
+        if not (removed_db or removed_mem):
+            raise ApiError(404, "not_found", f"{ip} 不在封禁列表中")
+        log(f"安全：IP {ip} 已解封")
+        return {"ip": ip, "unbanned": True}
+
+    def _ip_lookup(self) -> dict:
+        """F-59：归属地查询。缺省解析所有缺失/过期记录，单次最多 15 个，
+        避免触碰免费源的每分钟额度；ipgeo 结果写 store.ip_geo 缓存。"""
+        payload = self._body(max_mb=0.1)
+        if not config.IP_GEO_ENABLED:
+            return {"resolved": 0, "enabled": False}
+        rows = store.list_seen_ips(500)
+        requested = payload.get("ips")
+        if isinstance(requested, list) and requested:
+            want = {str(x).strip() for x in requested[:50]}
+            targets = [r for r in rows if r["ip"] in want]
+        else:
+            targets = rows
+        resolved = 0
+        for r in targets:
+            if r.get("geo") and ipgeo.geo_fresh(r["geo"]):
+                continue
+            info = ipgeo.lookup(r["ip"])
+            if info:
+                store.put_geo(r["ip"], info)
+                resolved += 1
+            if resolved >= 15:
+                break
+        return {"resolved": resolved, "enabled": True}
 
     # ---- 内置 Android 客户端分发 ----
     @staticmethod

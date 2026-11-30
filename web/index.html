@@ -375,6 +375,18 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
   .toast.err{background:var(--toast-err)}
   .toast.ok{background:var(--toast-ok)}
 
+  /* Web 门禁（F-57）：密钥验证通过前不渲染页面任何内容 */
+  body.locked>#gate{display:flex}
+  body.locked>*:not(#gate):not(#icon-defs){display:none!important}
+  #gate{position:fixed;inset:0;z-index:300;background:var(--bg);display:none;align-items:center;justify-content:center;padding:18px}
+  .gate-card{width:min(360px,100%);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:26px 22px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px}
+  .gate-brand{width:44px;height:44px;border-radius:13px;display:flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent);flex:none}
+  .gate-card h1{font-size:18px;margin:2px 0 0}
+  .gate-sub{font-size:12px;color:var(--muted);margin:0 0 4px}
+  .gate-captcha-img{border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;line-height:0;align-self:flex-start}
+  .gate-captcha-img svg{max-width:100%;height:auto;display:block}
+  .gate-btn{width:100%;justify-content:center;margin-top:4px}
+
   /* 卡片 hover 过渡与按压反馈 */
   .card{transition:border-color .18s ease,box-shadow .18s ease,transform .18s ease}
   .card:hover{border-color:var(--line-strong)}
@@ -489,8 +501,8 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
   .meta-line dd{margin:0;word-break:break-all}
 </style>
 </head>
-<body>
-<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+<body class="locked">
+<svg id="icon-defs" width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
   <symbol id="i-printer" viewBox="0 0 24 24"><path d="M7 8V4h10v4"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7" rx="1.5"/><path d="M17 11h.01"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 1.7 5"/><path d="M20 4v7h-7"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.5" cy="15.5" r="4.5"/><path d="M12 12 21 3"/><path d="M17 7l2 2"/><path d="M19 5l2 2"/></symbol>
@@ -511,6 +523,27 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
 </svg>
+
+<!-- Web 门禁：验证通过前 body.locked 隐藏页面全部内容 -->
+<div id="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+  <div class="gate-card">
+    <div class="gate-brand"><svg class="icon"><use href="#i-printer"/></svg></div>
+    <h1 id="gateTitle">家庭打印</h1>
+    <p class="gate-sub">输入 API Key 验证后才能查看与使用页面</p>
+    <label for="gateKey">API Key</label>
+    <input id="gateKey" type="password" autocomplete="off" placeholder="粘贴 API Key">
+    <div id="gateCaptcha" class="hidden">
+      <div id="gateCaptchaImg" class="gate-captcha-img" title="点击换一张"></div>
+      <input id="gateCaptchaCode" type="text" inputmode="numeric" autocomplete="off" placeholder="输入上图算式的计算结果">
+    </div>
+    <label class="check">
+      <input id="gateRemember" type="checkbox" checked>
+      记住密钥（仅此浏览器，下次打开自动验证）
+    </label>
+    <button id="gateSubmit" class="btn btn-primary gate-btn" type="button">验证并进入</button>
+    <div id="gateMsg" class="msg"></div>
+  </div>
+</div>
 
 <div class="app">
   <header class="topbar">
@@ -916,6 +949,22 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
     </section>
 
     <section class="settings-section">
+      <h4>安全与封禁</h4>
+      <p class="desc">同一 IP 累计 <b id="s_ban_limit">10</b> 次鉴权失败将被<b>永久封禁</b>（验证成功会清零计数；封禁记录持久化，重启不失效）。连续输错 3 次还会先要求验证码。下方可手动封禁或解封 IP。</p>
+      <div class="title-actions" style="margin:6px 0">
+        <b style="font-size:13px">访问记录</b>
+        <button id="s_ips_lookup" class="btn btn-ghost btn-xs" type="button">查询归属地</button>
+      </div>
+      <div id="s_ips" class="batch-list"><div class="batch-item"><span class="nm">加载中…</span></div></div>
+      <div style="margin:14px 0 4px"><b style="font-size:13px">封禁列表</b></div>
+      <div class="input-with-action">
+        <input id="s_ban_ip" type="text" autocomplete="off" placeholder="要封禁的 IP，如 192.168.1.50 或 203.0.113.9">
+        <button id="s_ban_add" class="link-btn" type="button">封禁</button>
+      </div>
+      <div id="s_bans" class="batch-list" style="margin-top:10px"><div class="batch-item"><span class="nm">加载中…</span></div></div>
+    </section>
+
+    <section class="settings-section">
       <h4>关于</h4>
       <dl class="meta-line">
         <dt>服务版本</dt><dd id="s_ver">—</dd>
@@ -1295,6 +1344,112 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
     }
   }
 
+  // ---- Web 门禁（F-57）：先验密钥再看页面；密钥连错 3 次强制验证码 ----
+  function setGateMsg(text, kind) {
+    const el = $("gateMsg");
+    el.textContent = text || "";
+    el.className = "msg " + (kind || "");
+  }
+
+  function showGateCaptcha() {
+    $("gateCaptcha").classList.remove("hidden");
+    loadGateCaptcha();
+  }
+
+  async function loadGateCaptcha() {
+    $("gateCaptchaCode").value = "";
+    try {
+      const data = await api("/api/captcha");
+      state.gateCaptchaId = data.captcha_id || "";
+      $("gateCaptchaImg").innerHTML = data.svg || "";
+    } catch (err) {
+      state.gateCaptchaId = "";
+      $("gateCaptchaImg").innerHTML = "";
+      setGateMsg("验证码加载失败：" + friendlyError(err), "err");
+    }
+  }
+
+  function showGate(message, kind, needCaptcha) {
+    document.body.classList.add("locked");
+    setGateMsg(message || "", kind || "");
+    if (needCaptcha) showGateCaptcha();
+    else {
+      $("gateCaptcha").classList.add("hidden");
+      state.gateCaptchaId = "";
+    }
+    setTimeout(() => { try { $("gateKey").focus(); } catch (_) {} }, 60);
+  }
+
+  function unlockGate() {
+    document.body.classList.remove("locked");
+    $("gateKey").value = "";
+    $("gateCaptchaCode").value = "";
+    $("gateCaptcha").classList.add("hidden");
+    state.gateCaptchaId = "";
+    setGateMsg("");
+  }
+
+  async function gateSubmit() {
+    const key = $("gateKey").value.trim();
+    if (!key) {
+      setGateMsg("请输入 API Key。", "err");
+      return;
+    }
+    const btn = $("gateSubmit");
+    btn.disabled = true;
+    btn.textContent = "验证中…";
+    try {
+      const body = { key: key };
+      if (!$("gateCaptcha").classList.contains("hidden")) {
+        body.captcha_id = state.gateCaptchaId || "";
+        body.captcha_code = $("gateCaptchaCode").value.trim();
+      }
+      await api("/api/auth/verify", { method: "POST", body: JSON.stringify(body) });
+      state.apiKey = key;
+      saveStoredKey(key, $("gateRemember").checked);
+      unlockGate();
+      const system = await api("/api/system/status");
+      state.connected = true;
+      setConn("online", "服务在线");
+      startPolling();
+      await loadAll(system);
+      toast("已连接打印机服务", "ok");
+    } catch (err) {
+      const details = (err.payload && err.payload.error && err.payload.error.details) || {};
+      const code = (err.payload && err.payload.error && err.payload.error.code) || "";
+      if (code === "captcha_invalid") {
+        setGateMsg("验证码错误，请输入新验证码重试。", "err");
+        showGateCaptcha();
+      } else if (err.status === 401) {
+        saveStoredKey("", false);
+        if (details.captcha_required) {
+          setGateMsg("密钥错误次数过多，请输入验证码后重试。", "err");
+          showGateCaptcha();
+        } else {
+          setGateMsg("API Key 不正确。", "err");
+        }
+      } else if (code === "rate_limited") {
+        setGateMsg("尝试过于频繁，请稍后再试。", "err");
+      } else {
+        setGateMsg("无法连接服务：" + friendlyError(err), "err");
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "验证并进入";
+    }
+  }
+
+  function bindGate() {
+    $("gateSubmit").addEventListener("click", gateSubmit);
+    $("gateKey").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") gateSubmit();
+    });
+    $("gateCaptchaCode").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") gateSubmit();
+    });
+    $("gateCaptchaImg").addEventListener("click", loadGateCaptcha);
+  }
+
   async function verifyAndConnect(key, remember) {
     const previous = state.apiKey;
     state.apiKey = key;
@@ -1354,16 +1509,16 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
         saveStoredKey("", false);
         $("keyInput").value = "";
         setConn("offline", hadKey ? "密钥无效" : "需要密钥");
-        openModal("keyModal");
-        setKeyMsg(
-          hadKey
-            ? "已保存的密钥无效，请重新输入。"
-            : "服务要求 API Key。内网通常可免密钥；从外网访问时需要填写。勾选“记住”后下次会自动填充。",
-          hadKey ? "err" : "info"
+        // 门禁：验证通过前页面内容不可见；错 3 次后服务端要求验证码
+        const details = (err.payload && err.payload.error && err.payload.error.details) || {};
+        showGate(
+          hadKey ? "已保存的密钥无效，请重新输入。" : "请输入 API Key 进入页面。",
+          hadKey ? "err" : "info",
+          !!details.captcha_required
         );
       } else {
         setConn("offline", "无法连接");
-        setMsg("无法连接服务：" + friendlyError(err), "err");
+        showGate("无法连接服务：" + friendlyError(err) + "。请检查网络后重试。", "err", false);
       }
     }
   }
@@ -2782,6 +2937,142 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
     }
   }
 
+  // ---- 封禁 IP 管理（F-58）+ 访问 IP 归属地（F-59）----
+  function geoText(geo) {
+    if (!geo) return "";
+    const place = [geo.country, geo.region, geo.city].filter(Boolean).join(" ");
+    const extra = [];
+    if (geo.isp) extra.push(geo.isp);
+    if (geo.source === "local") extra.push("内网");
+    if (geo.source === "local") return place || "内网/本地";
+    return place + (extra.length ? " · " + extra.join(" · ") : "");
+  }
+
+  async function loadIps() {
+    const list = $("s_ips");
+    try {
+      const data = await api("/api/admin/ips");
+      const ips = data.ips || [];
+      if (!ips.length) {
+        list.innerHTML = '<div class="batch-item"><span class="nm">暂无访问记录</span></div>';
+        return;
+      }
+      list.innerHTML = ips.map((r) => {
+        const geo = r.geo ? geoText(r.geo) : (data.enabled ? "未查询" : "归属地查询已关闭");
+        return '<div class="batch-item"><span class="nm">' + escapeHtml(r.ip) +
+          '<small style="display:block;color:var(--muted);font-weight:500;font-size:11px">' +
+          escapeHtml(geo) + ' · 最近 ' + escapeHtml(r.last_seen || "") +
+          ' · ' + Number(r.hits || 0) + ' 次</small></span>' +
+          '<button class="btn btn-ghost btn-xs btn-xs-danger" type="button" data-banip="' +
+          escapeHtml(r.ip) + '">封禁</button></div>';
+      }).join("");
+      list.querySelectorAll("[data-banip]").forEach((el) => {
+        el.addEventListener("click", async () => {
+          const ip = el.getAttribute("data-banip");
+          try {
+            await api("/api/admin/bans", { method: "POST", body: JSON.stringify({ ip: ip }) });
+            toast("已封禁 " + ip, "ok");
+            loadIps();
+            loadBans();
+          } catch (err) {
+            toast("封禁失败：" + friendlyError(err), "err");
+          }
+        });
+      });
+    } catch (err) {
+      list.innerHTML = '<div class="batch-item"><span class="nm">访问记录读取失败：' +
+        escapeHtml(friendlyError(err)) + '</span></div>';
+    }
+  }
+
+  async function lookupIps(silent) {
+    const btn = $("s_ips_lookup");
+    if (!silent) {
+      btn.disabled = true;
+      btn.textContent = "查询中…";
+    }
+    try {
+      const res = await api("/api/admin/ips/lookup", { method: "POST", body: "{}" });
+      if (res.enabled === false) {
+        if (!silent) setSMsg("归属地查询已关闭（IP_GEO_ENABLED=false）。", "err");
+      } else if (res.resolved === 0) {
+        if (!silent) setSMsg("本次没有待解析的 IP（已全部缓存，或免费源不可达），可稍后重试。", "err");
+      } else if (!silent) {
+        const remaining = res.resolved >= 15
+          ? "；本次达到单次上限 15 个，可再次点击继续查询" : "";
+        setSMsg("归属地查询完成，本次解析 " + res.resolved + " 个 IP" + remaining + "。", "ok");
+      }
+      loadIps();
+      loadBans();
+    } catch (err) {
+      if (!silent) setSMsg("归属地查询失败：" + friendlyError(err), "err");
+    } finally {
+      if (!silent) {
+        btn.disabled = false;
+        btn.textContent = "查询归属地";
+      }
+    }
+  }
+
+  async function loadBans() {
+    const list = $("s_bans");
+    try {
+      const data = await api("/api/admin/bans");
+      if (typeof data.threshold === "number") $("s_ban_limit").textContent = data.threshold;
+      const bans = data.bans || [];
+      if (!bans.length) {
+        list.innerHTML = '<div class="batch-item"><span class="nm">暂无封禁记录</span></div>';
+        return;
+      }
+      list.innerHTML = bans.map((b) => {
+        const geo = geoText(b.geo);
+        return '<div class="batch-item"><span class="nm">' + escapeHtml(b.ip) +
+        '<small style="display:block;color:var(--muted);font-weight:500;font-size:11px">' +
+        (geo ? escapeHtml(geo) + ' · ' : '') +
+        escapeHtml(b.banned_at || "") + (b.note ? ' · ' + escapeHtml(b.note) : '') + '</small></span>' +
+        '<button class="btn btn-ghost btn-xs btn-xs-danger" type="button" data-unban="' +
+        escapeHtml(b.ip) + '">解封</button></div>';
+      }).join("");
+      list.querySelectorAll("[data-unban]").forEach((el) => {
+        el.addEventListener("click", () => unbanIp(el.getAttribute("data-unban")));
+      });
+    } catch (err) {
+      list.innerHTML = '<div class="batch-item"><span class="nm">封禁列表读取失败：' +
+        escapeHtml(friendlyError(err)) + '</span></div>';
+    }
+  }
+
+  async function banIp() {
+    const input = $("s_ban_ip");
+    const ip = input.value.trim();
+    if (!ip) {
+      setSMsg("请输入要封禁的 IP 地址。", "err");
+      return;
+    }
+    const btn = $("s_ban_add");
+    btn.disabled = true;
+    try {
+      await api("/api/admin/bans", { method: "POST", body: JSON.stringify({ ip: ip }) });
+      setSMsg("已封禁 " + ip + "。该 IP 的所有请求将返回 403。", "ok");
+      input.value = "";
+      loadBans();
+    } catch (err) {
+      setSMsg("封禁失败：" + friendlyError(err), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function unbanIp(ip) {
+    try {
+      await api("/api/admin/bans/" + encodeURIComponent(ip), { method: "DELETE" });
+      toast("已解封 " + ip, "ok");
+      loadBans();
+    } catch (err) {
+      toast("解封失败：" + friendlyError(err), "err");
+    }
+  }
+
   async function testNotify() {
     const btn = $("s_test_notify");
     btn.disabled = true;
@@ -2995,6 +3286,9 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
       setSMsg("");
       openModal("settingsModal");
       loadBackups();
+      loadBans();
+      loadIps();
+      lookupIps(true);  // 打开面板时静默查询一次归属地，失败不打扰
       try {
         await loadSettings();
       } catch (_) { /* 错误已显示在面板内 */ }
@@ -3002,6 +3296,11 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
     $("s_save").addEventListener("click", saveSettings);
     $("s_reset").addEventListener("click", resetSettings);
     $("s_test_notify").addEventListener("click", testNotify);
+    $("s_ban_add").addEventListener("click", banIp);
+    $("s_ban_ip").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") banIp();
+    });
+    $("s_ips_lookup").addEventListener("click", lookupIps);
     $("s_files").addEventListener("click", (e) => {
       const pv = e.target.closest("[data-pv]");
       if (pv) {
@@ -3059,6 +3358,7 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
 
   bind();
   initTheme();
+  bindGate();
   switchType(state.type);
   boot();
   // 每 5 分钟复查一次内置 APK 版本：镜像更新后无需手动刷新网页也能收到提示

@@ -5,7 +5,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.6.11"
+VERSION = "1.6.12"
 
 
 def env(name: str, default: str) -> str:
@@ -61,10 +61,16 @@ PUBLIC_MARKER = env("PUBLIC_MARKER", "").strip()
 # 4) 公网请求是否禁止 ?key= 传密钥（即使 ALLOW_QUERY_KEY=true）。公网建议始终 true。
 PUBLIC_DENY_QUERY_KEY = env_bool("PUBLIC_DENY_QUERY_KEY", True)
 
-# 5) 防爆破：同一来源连续鉴权失败达到阈值后临时封禁。
+# 5) 防爆破：同一 IP 累计鉴权失败达 AUTH_FAIL_LIMIT 次 → 永久封禁（F-58，落库持久化，
+#    设置页 /api/admin/bans 可管理解封）；鉴权成功清零计数。窗口阈值用于门禁验证码触发。
 AUTH_FAIL_LIMIT = env_int("AUTH_FAIL_LIMIT", 10)
 AUTH_FAIL_WINDOW_SECONDS = env_int("AUTH_FAIL_WINDOW_SECONDS", 300)
-AUTH_BAN_SECONDS = env_int("AUTH_BAN_SECONDS", 900)
+
+# 5b) Web 门禁：鉴权失败累计达该次数后，验证密钥必须先过验证码（0 = 不启用）。
+CAPTCHA_FAIL_THRESHOLD = env_int("CAPTCHA_FAIL_THRESHOLD", 3)
+
+# 5c) IP 归属地查询（F-59）：免费源降级 + 缓存 7 天；关闭后仍记录访问 IP 但不查询归属地
+IP_GEO_ENABLED = env_bool("IP_GEO_ENABLED", True)
 
 # 6) 公网专用限流（比通用档严格）；0 表示沿用通用 RATE_LIMIT_PER_MINUTE。
 #    默认值按家庭自托管 + 官方 App 的轮询密度校准：设备页每 20s 并发 6 个请求

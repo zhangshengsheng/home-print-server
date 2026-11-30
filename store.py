@@ -135,6 +135,114 @@ class JobStore:
         except sqlite3.IntegrityError:
             # 历史数据存在重复幂等键时（此前无并发校验，理论不出现），跳过索引保证服务可启动
             log_store("警告：历史数据存在重复 Idempotency-Key，唯一索引未创建，回退查询校验")
+        # V1.6.12 F-58：永久封禁 IP 持久化（重启不失效，设置页可管理）
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS banned_ips ("
+            " ip        TEXT PRIMARY KEY,"
+            " banned_at TEXT NOT NULL,"
+            " note      TEXT)"
+        )
+        # V1.6.12 F-59：访问 IP 记录 + 归属地缓存（免费源查询结果存库，7 天刷新）
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS seen_ips ("
+            " ip        TEXT PRIMARY KEY,"
+            " first_seen TEXT NOT NULL,"
+            " last_seen TEXT NOT NULL,"
+            " hits      INTEGER NOT NULL DEFAULT 1)"
+        )
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS ip_geo ("
+            " ip        TEXT PRIMARY KEY,"
+            " country   TEXT, region TEXT, city TEXT, isp TEXT,"
+            " lat REAL, lon REAL, source TEXT,"
+            " queried_at INTEGER)"
+        )
+
+    # ---- 永久封禁 IP（F-58）----
+
+    def add_banned_ip(self, ip: str, note: str = "") -> bool:
+        """写入永久封禁；已存在时更新备注，返回是否新增。"""
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO banned_ips (ip, banned_at, note) VALUES (?,?,?) "
+                "ON CONFLICT(ip) DO UPDATE SET note=excluded.note",
+                (ip, now_iso(), (note or "")[:200]),
+            )
+            return cur.rowcount > 0
+
+    def remove_banned_ip(self, ip: str) -> bool:
+        with self._lock, self._conn:
+            return self._conn.execute(
+                "DELETE FROM banned_ips WHERE ip=?", (ip,)
+            ).rowcount > 0
+
+    def list_banned_ips(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ip, banned_at, note FROM banned_ips ORDER BY banned_at DESC"
+            ).fetchall()
+        return [{"ip": r["ip"], "banned_at": r["banned_at"], "note": r["note"] or ""}
+                for r in rows]
+
+    def is_banned_ip(self, ip: str) -> bool:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM banned_ips WHERE ip=?", (ip,)
+            ).fetchone() is not None
+
+    # ---- 访问 IP 记录与归属地（F-59）----
+
+    def touch_seen_ip(self, ip: str) -> None:
+        """记录一次访问；已存在的 IP 累计次数并刷新最近访问时间。"""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO seen_ips (ip, first_seen, last_seen, hits) VALUES (?,?,?,1) "
+                "ON CONFLICT(ip) DO UPDATE SET last_seen=excluded.last_seen, hits=hits+1",
+                (ip, now_iso(), now_iso()),
+            )
+
+    def list_seen_ips(self, limit: int = 200) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT s.ip, s.first_seen, s.last_seen, s.hits,"
+                " g.country, g.region, g.city, g.isp, g.lat, g.lon, g.source, g.queried_at"
+                " FROM seen_ips s LEFT JOIN ip_geo g ON g.ip = s.ip"
+                " ORDER BY s.last_seen DESC LIMIT ?", (limit,),
+            ).fetchall()
+        return [{
+            "ip": r["ip"], "first_seen": r["first_seen"], "last_seen": r["last_seen"],
+            "hits": r["hits"],
+            "geo": ({"country": r["country"], "region": r["region"], "city": r["city"],
+                     "isp": r["isp"], "lat": r["lat"], "lon": r["lon"],
+                     "source": r["source"], "queried_at": r["queried_at"]}
+                    if r["source"] else None),
+        } for r in rows]
+
+    def get_geo(self, ip: str) -> dict | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT country, region, city, isp, lat, lon, source, queried_at"
+                " FROM ip_geo WHERE ip=?", (ip,),
+            ).fetchone()
+        if not r:
+            return None
+        return {"country": r["country"], "region": r["region"], "city": r["city"],
+                "isp": r["isp"], "lat": r["lat"], "lon": r["lon"],
+                "source": r["source"], "queried_at": r["queried_at"]}
+
+    def put_geo(self, ip: str, info: dict) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO ip_geo (ip, country, region, city, isp, lat, lon, source, queried_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(ip) DO UPDATE SET country=excluded.country,"
+                " region=excluded.region, city=excluded.city, isp=excluded.isp,"
+                " lat=excluded.lat, lon=excluded.lon, source=excluded.source,"
+                " queried_at=excluded.queried_at",
+                (ip, info.get("country"), info.get("region"), info.get("city"),
+                 info.get("isp"), info.get("lat"), info.get("lon"),
+                 info.get("source"), info.get("queried_at", 0)),
+            )
 
     # ---------------- 写入 ----------------
     def create_job(self, job: dict) -> None:

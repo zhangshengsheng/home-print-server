@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -228,6 +229,136 @@ def main():
         # 参数值中文映射：none 应显示为单面
         check("单双面 none 显示为中文单面", 'none: "单面"' in html)
         check("颜色 color 显示为中文彩色", 'color: "彩色"' in html)
+
+        print("=== Web 门禁：先验密钥再看页面 + 错 3 次强制验证码（F-57）===")
+        for kw in ('id="gate"', "gateSubmit", "gateCaptcha", "/api/auth/verify",
+                   'body class="locked"', "showGate", "unlockGate"):
+            check(f"首页含门禁 {kw}", kw in html)
+        check("门禁 401 后不再弹 keyModal", "showGate(\n" in html)
+
+        def call_gate(body):
+            url = f"http://127.0.0.1:{PORT}/api/auth/verify"
+            req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                         method="POST",
+                                         headers={"Content-Type": "application/json"})
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(req, timeout=15) as r:
+                    return r.status, json.loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode() or "{}")
+
+        def solve_captcha(svg):
+            # SVG 把题目逐字符渲染，按顺序拼接出 a op b
+            toks = re.findall(r">(\d+|[+\u2212])<", svg)
+            a, b, op = "", "", None
+            for t in toks:
+                if t in "+\u2212":
+                    op = t
+                elif op is None:
+                    a += t
+                else:
+                    b += t
+            return int(a) + int(b) if op == "+" else int(a) - int(b)
+
+        st, data = call_gate({"key": KEY})
+        check("正确密钥门禁验证通过", st == 200 and data.get("ok") is True, (st, data))
+
+        # 首次访问（未带密钥）不算爆破失败：401 后密钥验证不应立即要求验证码
+        try:
+            url = f"http://127.0.0.1:{PORT}/api/settings"
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=10)
+            st_nk = 200
+        except urllib.error.HTTPError as e:
+            st_nk = e.code
+        check("未带密钥访问 API 返回 401", st_nk == 401, st_nk)
+        st, data = call_gate({"key": KEY})
+        check("未带密钥的访问不计失败（仍无需验证码）", st == 200 and data.get("ok") is True, (st, data))
+
+        for i in (1, 2, 3):
+            st, err = call_gate({"key": f"wrong-{i}"})
+        check("连错 3 次后 401 且要求验证码",
+              st == 401 and err["error"]["details"].get("captcha_required") is True, err)
+
+        st, err = call_gate({"key": KEY})
+        check("要求验证码后不带验证码被拒 403",
+              st == 403 and err["error"]["code"] == "captcha_invalid", err)
+
+        st, cap = call("/api/captcha")
+        check("获取验证码 200 且含 SVG", st == 200 and "<svg" in cap.get("svg", ""), st)
+        st, err = call_gate({"key": KEY, "captcha_id": cap["captcha_id"],
+                             "captcha_code": str(solve_captcha(cap["svg"]) + 1)})
+        check("验证码答案错误 403", st == 403 and err["error"]["code"] == "captcha_invalid", err)
+
+        st, cap = call("/api/captcha")
+        st, data = call_gate({"key": KEY, "captcha_id": cap["captcha_id"],
+                              "captcha_code": str(solve_captcha(cap["svg"]))})
+        check("正确验证码 + 正确密钥通过", st == 200 and data.get("ok") is True, (st, data))
+
+        # 注：验证码「一次性（防重放）」语义在 tests/test_security.py 离线单测覆盖；
+        # 门禁通过后失败计数已清零，此后即使携带旧验证码也直接按密钥放行，属预期。
+
+        st, data = call_gate({"key": KEY})
+        check("通过后失败计数清零（无需验证码）", st == 200 and data.get("ok") is True, (st, data))
+
+        st, err = call("/api/settings")
+        check("门禁不影响常规 API 鉴权", st == 200, st)
+
+        print("=== 封禁 IP 管理（F-58）===")
+        for kw in ("安全与封禁", "s_ban_add", "s_bans", "/api/admin/bans", "loadBans"):
+            check(f"首页含封禁管理 {kw}", kw in html)
+
+        st, bans = call("/api/admin/bans")
+        check("封禁列表返回 200 且含阈值", st == 200 and bans.get("threshold") == 10, bans)
+        check("初始封禁列表为空", bans.get("bans") == [], bans)
+
+        st, data = call("/api/admin/bans", "POST", {"ip": "999.9.9.9"})
+        check("非法 IP 被拒 400", st == 400, (st, data))
+        st, data = call("/api/admin/bans", "POST", {"ip": "203.0.113.99", "note": "测试封禁"})
+        check("手动封禁成功", st == 200 and data.get("banned") is True, data)
+        st, bans = call("/api/admin/bans")
+        check("封禁列表包含新记录", any(b["ip"] == "203.0.113.99" for b in bans.get("bans", [])), bans)
+
+        st, data = call("/api/admin/bans/203.0.113.99", "DELETE")
+        check("解封成功", st == 200 and data.get("unbanned") is True, data)
+        st, data = call("/api/admin/bans/203.0.113.99", "DELETE")
+        check("重复解封返回 404", st == 404, (st, data))
+        st, bans = call("/api/admin/bans")
+        check("解封后列表为空", bans.get("bans") == [], bans)
+
+        print("=== 访问 IP 与归属地（F-59）===")
+        for kw in ("s_ips_lookup", "s_ips", "/api/admin/ips", "loadIps", "lookupIps"):
+            check(f"首页含访问记录 {kw}", kw in html)
+
+        st, data = call("/api/admin/ips")
+        check("访问 IP 列表返回 200", st == 200, st)
+        local = [r for r in data.get("ips", []) if r["ip"] == "127.0.0.1"]
+        check("访问来源 127.0.0.1 已被记录", len(local) == 1 and local[0]["hits"] >= 1, data)
+
+        st, data = call("/api/admin/ips/lookup", "POST", {})
+        check("归属地查询返回 200", st == 200 and data.get("resolved", 0) >= 1, data)
+        st, data = call("/api/admin/ips")
+        local = [r for r in data.get("ips", []) if r["ip"] == "127.0.0.1"]
+        check("内网 IP 标注为内网/本地（不出网查询）",
+              local and local[0]["geo"] and local[0]["geo"].get("source") == "local", data)
+
+        st, data = call("/api/admin/bans", "POST", {"ip": "203.0.113.99", "note": "geo 测试"})
+        check("手动封禁（geo 用例前置）", st == 200, data)
+        st, bans = call("/api/admin/bans")
+        row = [b for b in bans.get("bans", []) if b["ip"] == "203.0.113.99"]
+        check("封禁列表结构完整（未出网时无归属地字段也正常）",
+              row and ("geo" not in row[0] or isinstance(row[0]["geo"], dict)), bans)
+        call("/api/admin/bans/203.0.113.99", "DELETE")
+
+        # 自封禁触发：累计 10 次门禁密钥错误 → 127.0.0.1 永久封禁（放在最后，
+        # 封禁后该 IP 的所有请求都 403，需要解封才能恢复）
+        for i in range(10):
+            call_gate({"key": f"brute-{i}"})
+        st, err = call_gate({"key": KEY})
+        check("累计 10 次失败后返回 403 ip_banned",
+              st == 403 and err["error"]["code"] == "ip_banned", (st, err))
+        st, err = call("/api/settings")
+        check("封禁后带正确密钥的请求同样 403", st == 403 and err["error"]["code"] == "ip_banned", (st, err))
 
         print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
         return 0 if FAIL == 0 else 1

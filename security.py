@@ -10,6 +10,7 @@ import threading
 import time
 import zipfile
 from collections import defaultdict, deque
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -254,28 +255,37 @@ def is_public_client(ip: str, headers) -> bool:
 
 
 class LoginGuard:
-    """鉴权失败防爆破：窗口内失败达阈值后临时封禁来源 IP。"""
-    def __init__(self, limit: int, window: int, ban: int):
+    """鉴权失败防爆破（V1.6.12 F-58 改为永久封禁）。
+
+    - 窗口计数（_fails）：验证码触发依据（达到 CAPTCHA_FAIL_THRESHOLD 强制验证码）；
+    - 累计计数（_totals）：同一 IP 累计失败达 limit 次即永久封禁（落库，重启不失效）；
+      鉴权成功时清零计数，防止家人偶发输错积累到阈值；
+    - ban_hook(ip, note)：封禁落库回调（store.add_banned_ip），unban 由管理接口驱动；
+    - AUTH_BAN_SECONDS 临时封禁语义已废弃，被「累计封禁 + 管理解封」取代。
+    """
+
+    def __init__(self, limit: int, window: int, ban_hook=None):
         self.limit = limit
         self.window = window
-        self.ban = ban
-        self._fails: dict[str, deque[float]] = defaultdict(deque)
-        self._banned_until: dict[str, float] = {}
+        self._ban_hook = ban_hook
+        self._fails: dict[str, deque[float]] = defaultdict(deque)   # 窗口内失败（验证码触发）
+        self._totals: dict[str, int] = defaultdict(int)             # 累计失败（封禁触发）
+        self._banned: dict[str, str] = {}                           # ip -> 封禁时间（内存缓存）
         self._lock = threading.Lock()
         self._max_ips = 5000
 
-    def check(self, ip: str):
-        if self.limit <= 0:
-            return
-        now = time.monotonic()
+    def load_banned(self, rows: list[dict]):
+        """启动时从数据库预载永久封禁列表。"""
         with self._lock:
-            until = self._banned_until.get(ip, 0)
-            if until > now:
-                raise rate_limited("鉴权失败次数过多，已临时封禁",
-                                   {"retry_after_seconds": int(until - now)})
-            if until and until <= now:
-                self._banned_until.pop(ip, None)
-                self._fails.pop(ip, None)
+            for r in rows or []:
+                if r.get("ip"):
+                    self._banned[r["ip"]] = r.get("banned_at", "")
+
+    def check(self, ip: str):
+        if ip in self._banned:
+            raise ApiError(403, "ip_banned",
+                           "该 IP 已被永久封禁（鉴权失败次数过多）",
+                           {"banned_at": self._banned.get(ip, "")})
 
     def record_failure(self, ip: str):
         if self.limit <= 0:
@@ -286,20 +296,65 @@ class LoginGuard:
             while dq and dq[0] <= now - self.window:
                 dq.popleft()
             dq.append(now)
-            if len(dq) >= self.limit:
-                self._banned_until[ip] = now + self.ban
-                dq.clear()
+            self._totals[ip] = self._totals.get(ip, 0) + 1
+            if self._totals[ip] >= self.limit and ip not in self._banned:
+                self._banned[ip] = datetime.now().astimezone().isoformat(timespec="seconds")
+                if self._ban_hook:
+                    try:
+                        self._ban_hook(ip, "累计鉴权失败 %d 次" % self._totals[ip])
+                    except Exception:
+                        pass  # 落库失败不阻断请求处理，重启后内存封禁仍在
             # 防止内存无界增长
-            if len(self._fails) > self._max_ips:
-                for old in list(self._fails.keys())[:self._max_ips // 2]:
-                    if old != ip:
+            if len(self._totals) > self._max_ips:
+                for old in list(self._totals.keys())[:self._max_ips // 2]:
+                    if old != ip and old not in self._banned:
+                        self._totals.pop(old, None)
                         self._fails.pop(old, None)
-                        self._banned_until.pop(old, None)
 
     def clear(self, ip: str):
+        """鉴权成功后清零失败计数（不影响已生效的永久封禁）。"""
         with self._lock:
             self._fails.pop(ip, None)
-            self._banned_until.pop(ip, None)
+            self._totals.pop(ip, None)
+
+    def fail_count(self, ip: str) -> int:
+        """窗口内当前累计的鉴权失败次数（供门禁验证码触发判断）。"""
+        if self.limit <= 0:
+            return 0
+        now = time.monotonic()
+        with self._lock:
+            dq = self._fails.get(ip)
+            if not dq:
+                return 0
+            while dq and dq[0] <= now - self.window:
+                dq.popleft()
+            return len(dq)
+
+    def ban(self, ip: str, note: str = "") -> bool:
+        """手动封禁（管理接口调用）；返回是否新增。"""
+        if not ip:
+            return False
+        with self._lock:
+            existed = ip in self._banned
+            self._banned.setdefault(ip, datetime.now().astimezone().isoformat(timespec="seconds"))
+        if self._ban_hook and not existed:
+            try:
+                self._ban_hook(ip, note or "手动封禁")
+            except Exception:
+                pass
+        return not existed
+
+    def unban(self, ip: str) -> bool:
+        """解封（管理接口调用）：移除内存标记与计数，返回是否确实存在。"""
+        with self._lock:
+            existed = self._banned.pop(ip, None) is not None
+            self._totals.pop(ip, None)
+            self._fails.pop(ip, None)
+        return existed
+
+    def is_banned(self, ip: str) -> bool:
+        with self._lock:
+            return ip in self._banned
 
 
 def check_storage(min_free_mb: float = 50) -> None:
