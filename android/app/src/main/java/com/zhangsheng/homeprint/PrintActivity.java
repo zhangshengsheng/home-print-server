@@ -31,6 +31,7 @@ import java.util.List;
 
 public class PrintActivity extends Activity {
     private static final int REQ_PICK = 1001;
+    private static final int REQ_CONFIRM_PRINT = 1002;
     private final Handler main = new Handler(Looper.getMainLooper());
     private ApiClient api;
     private Spinner spType, spDuplex, spColor, spPaper;
@@ -40,6 +41,8 @@ public class PrintActivity extends Activity {
     private CheckBox cbFallback;
     /** 已选文件：支持单选、批量，以及微信/文件管理器「分享、打开方式」传进来的 Uri。 */
     private final List<Uri> pickedUris = new ArrayList<>();
+    /** 预览创建中：防止大文件 base64 组装期间重复点击提交。 */
+    private boolean previewing = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -76,6 +79,9 @@ public class PrintActivity extends Activity {
                 etRaw.setVisibility(pos == 3 ? View.VISIBLE : View.GONE);
                 // 页码范围仅对单文件打印有效（批量/文字/RAW 无统一页概念）
                 etPageRange.setVisibility(pos == 1 ? View.VISIBLE : View.GONE);
+                // 免预览兜底按钮只对文件类型有意义（其余类型本身就直接提交）
+                findViewById(R.id.btn_direct_print)
+                        .setVisibility(pos == 1 ? View.VISIBLE : View.GONE);
                 if (pos == 2) {
                     ((TextView) findViewById(R.id.btn_pick_file)).setText("选择多个 PDF");
                 } else {
@@ -97,6 +103,7 @@ public class PrintActivity extends Activity {
         });
 
         findViewById(R.id.btn_submit).setOnClickListener(v -> submit());
+        findViewById(R.id.btn_direct_print).setOnClickListener(v -> submitDirect());
         findViewById(R.id.btn_preview_file).setOnClickListener(v -> openFilePreview());
         renderPicked();
         loadServerDefaults();
@@ -148,17 +155,25 @@ public class PrintActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req != REQ_PICK || res != RESULT_OK || data == null) return;
-        pickedUris.clear();
-        if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
-            int n = data.getClipData().getItemCount();
-            for (int i = 0; i < n; i++) {
-                pickedUris.add(data.getClipData().getItemAt(i).getUri());
+        if (req == REQ_PICK) {
+            if (res != RESULT_OK || data == null) return;
+            pickedUris.clear();
+            if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                int n = data.getClipData().getItemCount();
+                for (int i = 0; i < n; i++) {
+                    pickedUris.add(data.getClipData().getItemAt(i).getUri());
+                }
+            } else if (data.getData() != null) {
+                pickedUris.add(data.getData());
             }
-        } else if (data.getData() != null) {
-            pickedUris.add(data.getData());
+            renderPicked();
+        } else if (req == REQ_CONFIRM_PRINT && res == RESULT_OK) {
+            // 确认页已带 preview_id + preview_sha256 提交成功
+            String jid = data == null ? "" : data.getStringExtra("job_id");
+            tvResult.setText("提交成功 · 任务ID: "
+                    + (jid == null || jid.isEmpty() ? "未知" : jid)
+                    + "\n状态: queued（可到「任务」页查询实际结果）");
         }
-        renderPicked();
     }
 
     /** 微信、网盘等 App「分享 / 打开方式」进来时，把 Uri 或文字带进表单，由用户确认后再提交。 */
@@ -243,6 +258,29 @@ public class PrintActivity extends Activity {
             Toast.makeText(this, "请输入文字内容", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (type == 1) {
+            // 文件打印主路径：先建服务端预览，用户确认后带 sha256 提交（所见即所印）
+            createPreviewAndOpen();
+            return;
+        }
+        submitDirect();
+    }
+
+    /** 免预览兜底路径：直接提交。文件类型的备选；文字/批量/原始本身就走这里。 */
+    private void submitDirect() {
+        if (!api.getConfig().isConfigured()) {
+            Toast.makeText(this, R.string.not_configured, Toast.LENGTH_LONG).show();
+            return;
+        }
+        int type = spType.getSelectedItemPosition();
+        if ((type == 1 || type == 2) && pickedUris.isEmpty()) {
+            Toast.makeText(this, "请先选择文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (type == 0 && etText.getText().toString().trim().isEmpty()) {
+            Toast.makeText(this, "请输入文字内容", Toast.LENGTH_SHORT).show();
+            return;
+        }
         tvResult.setText("正在提交…");
         final int finalType = type;
         new Thread(() -> {
@@ -259,6 +297,100 @@ public class PrintActivity extends Activity {
                 main.post(() -> tvResult.setText("提交失败：" + e.getMessage()));
             }
         }).start();
+    }
+
+    /** 文件打印：服务端创建预览成功后打开确认页；base64 组装放后台线程，避免大文件卡 UI。 */
+    private void createPreviewAndOpen() {
+        if (previewing) return;
+        Uri u = pickedUris.get(0);
+        String fname = displayName(u);
+        // 服务端预览引擎只认 PDF 与图片，其余格式直接提示走免预览路径
+        String kind = PreviewActivity.kindOf(fname, getContentResolver().getType(u));
+        if (!"pdf".equals(kind) && !"image".equals(kind)) {
+            tvResult.setText("服务端预览仅支持 PDF 与图片，可点「跳过预览直接打印」提交。");
+            return;
+        }
+        previewing = true;
+        setSubmitEnabled(false);
+        tvResult.setText("正在生成预览…");
+        final Uri uri = u;
+        final String name = fname;
+        new Thread(() -> {
+            try {
+                JSONObject params = printParamsJson();
+                JSONObject body = new JSONObject();
+                body.put("filename", name);
+                body.put("content", readBase64(uri));
+                JSONObject resp = new JSONObject(api.request("/api/preview", "POST", body));
+                final String pid = resp.optString("preview_id", "");
+                // 服务端预览响应的字段名是 sha256（document_sha256 为兼容兜底）
+                String sha = resp.optString("sha256", "");
+                if (sha.isEmpty()) sha = resp.optString("document_sha256", "");
+                final String sha256 = sha;
+                final int pages = resp.optInt("page_count", 1);
+                if (pid.isEmpty() || sha256.isEmpty()) {
+                    throw new IllegalStateException("预览响应缺少 preview_id / sha256");
+                }
+                main.post(() -> {
+                    previewing = false;
+                    setSubmitEnabled(true);
+                    tvResult.setText("");
+                    startActivityForResult(PreviewActivity.intentForPrintConfirm(
+                            this, uri, name, pid, sha256, pages, params), REQ_CONFIRM_PRINT);
+                });
+            } catch (IllegalArgumentException e) {
+                main.post(() -> {
+                    previewing = false;
+                    setSubmitEnabled(true);
+                    tvResult.setText(e.getMessage());
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    previewing = false;
+                    setSubmitEnabled(true);
+                    tvResult.setText("预览失败：" + e.getMessage()
+                            + "\n可点「跳过预览直接打印」兜底提交。");
+                });
+            }
+        }).start();
+    }
+
+    /** 打印参数（不含打印内容），随预览带入确认页，确认后原样随 /api/print 提交。 */
+    private JSONObject printParamsJson() throws Exception {
+        JSONObject p = new JSONObject();
+        String printer = api.getConfig().getPrinter();
+        if (!printer.isEmpty()) p.put("printer", printer);
+        int copies = 1;
+        try {
+            copies = Integer.parseInt(etCopies.getText().toString().trim());
+        } catch (NumberFormatException ignored) {
+        }
+        if (copies < 1) copies = 1;
+        p.put("copies", copies);
+        String duplex = getArrayValue(R.array.duplex_values, spDuplex.getSelectedItemPosition());
+        if (!duplex.isEmpty()) p.put("duplex", duplex);
+        String color = getArrayValue(R.array.color_values, spColor.getSelectedItemPosition());
+        if (!color.isEmpty()) p.put("color_mode", color);
+        String paper = getArrayValue(R.array.paper_values, spPaper.getSelectedItemPosition());
+        if (!paper.isEmpty()) p.put("media_size", paper);
+        if (cbFallback.isChecked()) p.put("allow_fallback", true);
+        String range = etPageRange.getText().toString().replaceAll("\\s", "");
+        if (!range.isEmpty()) {
+            if (!range.matches("[0-9,\\-]+")) {
+                throw new IllegalArgumentException("页码范围格式无效，请用数字、逗号和连字符，如 1-3,5,8");
+            }
+            p.put("page_ranges", range);
+        }
+        return p;
+    }
+
+    private void setSubmitEnabled(boolean enabled) {
+        View s = findViewById(R.id.btn_submit);
+        s.setEnabled(enabled);
+        s.setAlpha(enabled ? 1f : 0.45f);
+        View d = findViewById(R.id.btn_direct_print);
+        d.setEnabled(enabled);
+        d.setAlpha(enabled ? 1f : 0.45f);
     }
 
     private JSONObject buildBody(int type) throws Exception {

@@ -132,4 +132,22 @@
             android:textColor="#EAF1FF"
             android:textSize="13sp" />
     </LinearLayout>
+
+    <!-- 打印确认模式：底部确认按钮，仅带 preview_id + sha256 进来时显示 -->
+    <Button
+        android:id="@+id/pv_confirm"
+        android:layout_width="match_parent"
+        android:layout_height="50dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_btn_primary"
+        android:stateListAnimator="@null"
+        android:text="@string/confirm_print"
+        android:textAllCaps="false"
+        android:textColor="@color/white"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 </LinearLayout>

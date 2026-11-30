@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色配色：键与 values/colors.xml 一一对应 -->
+    <!-- 品牌色 -->
+    <color name="brand">#6C9BFF</color>
+    <color name="brand_dark">#587FE0</color>
+    <color name="brand_deep">#4066C8</color>
+    <color name="brand_soft">#1E2C4C</color>
+
+    <!-- 语义色 -->
+    <color name="ok">#3DCF8B</color>
+    <color name="ok_soft">#0F2C21</color>
+    <color name="warn">#E5A54B</color>
+    <color name="warn_soft">#33270E</color>
+    <color name="danger">#F87171</color>
+    <color name="danger_soft">#3A1D1D</color>
+
+    <!-- 文本 -->
+    <color name="text">#E8EEF7</color>
+    <color name="text_muted">#A7B4C6</color>
+    <color name="text_faint">#6F7D92</color>
+    <color name="white">#FFFFFF</color>
+
+    <!-- 面与线 -->
+    <color name="page">#0C111C</color>
+    <color name="card">#161E2E</color>
+    <color name="line">#273043</color>
+    <color name="line_strong">#333E55</color>
+    <color name="surface_sunken">#0F1626</color>
+
+    <!-- 图标底色保持一致 -->
+    <color name="ic_launcher_background">#2563EB</color>
+
+    <!-- 按钮面 -->
+    <color name="btn_ghost">#222C40</color>
+    <color name="btn_primary_disabled">#35415C</color>
+    <color name="danger_line">#6B3030</color>
+</resources>

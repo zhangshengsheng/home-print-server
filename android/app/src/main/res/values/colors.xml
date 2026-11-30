@@ -29,4 +29,9 @@
 
     <!-- 图标底色 -->
     <color name="ic_launcher_background">#2563EB</color>
+
+    <!-- 按钮面（深色模式在 values-night/colors.xml 中覆盖） -->
+    <color name="btn_ghost">#E3EAF4</color>
+    <color name="btn_primary_disabled">#B9C6DA</color>
+    <color name="danger_line">#F3C6C6</color>
 </resources>

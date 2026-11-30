@@ -17,6 +17,10 @@ import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -27,6 +31,8 @@ import java.io.OutputStream;
 /**
  * 页面内预览：PDF 用系统 PdfRenderer 逐页渲染成位图，图片直接解码，文本直接显示。
  * 不走 Intent.ACTION_VIEW，因此不会跳到系统 PDF 阅读器或相册。
+ * 两种模式：仅查看；打印确认（带 preview_id + sha256 进来，底部出现「确认打印」，
+ * 确认后带 preview_id + preview_sha256 提交 /api/print）。
  */
 public class PreviewActivity extends Activity {
     public static final String EXTRA_URI = "preview_uri";
@@ -35,6 +41,10 @@ public class PreviewActivity extends Activity {
     /** 服务端预览模式：直接拉取统一预览引擎渲染好的页面图片，不经本地 PdfRenderer */
     public static final String EXTRA_PID = "preview_pid";
     public static final String EXTRA_PAGES = "preview_pages";
+    /** 打印确认模式：服务端预览响应里的 document 哈希与打印参数 */
+    public static final String EXTRA_SHA256 = "preview_sha256";
+    public static final String EXTRA_PRINT_PARAMS = "preview_print_params";
+    public static final String EXTRA_CONFIRM_PRINT = "preview_confirm_print";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ApiClient api;
@@ -42,11 +52,14 @@ public class PreviewActivity extends Activity {
     private TextView tvName, tvPage, tvHint, tvText, tvClose;
     private ProgressBar loading;
     private View pageBar;
-    private Button btnPrev, btnNext;
+    private Button btnPrev, btnNext, btnConfirm;
 
     private Uri uri;
     private String path, name;
     private String serverPid;
+    private boolean confirmPrint;
+    private String confirmSha256, confirmParams;
+    private boolean submitting;
     private ParcelFileDescriptor pfd;
     private PdfRenderer renderer;
     private int pageIndex = 0;
@@ -75,6 +88,9 @@ public class PreviewActivity extends Activity {
         name = getIntent().getStringExtra(EXTRA_NAME);
         serverPid = getIntent().getStringExtra(EXTRA_PID);
         pageCount = getIntent().getIntExtra(EXTRA_PAGES, 0);
+        confirmPrint = getIntent().getBooleanExtra(EXTRA_CONFIRM_PRINT, false);
+        confirmSha256 = getIntent().getStringExtra(EXTRA_SHA256);
+        confirmParams = getIntent().getStringExtra(EXTRA_PRINT_PARAMS);
         if (name == null && path != null) name = new File(path).getName();
         tvName.setText(name == null ? "预览" : name);
         api = new ApiClient(this);
@@ -83,6 +99,12 @@ public class PreviewActivity extends Activity {
         tvText.setMovementMethod(new ScrollingMovementMethod());
         btnPrev.setOnClickListener(v -> renderPage(pageIndex - 1));
         btnNext.setOnClickListener(v -> renderPage(pageIndex + 1));
+        btnConfirm = findViewById(R.id.pv_confirm);
+        if (confirmPrint) {
+            // 打印确认模式：底部出现「确认打印」，提交后带结果返回
+            btnConfirm.setVisibility(View.VISIBLE);
+            btnConfirm.setOnClickListener(v -> submitConfirmedPrint());
+        }
 
         load();
     }
@@ -241,6 +263,43 @@ public class PreviewActivity extends Activity {
         }).start();
     }
 
+    // ---------------- 打印确认 ----------------
+
+    /** 确认打印：带 preview_id + preview_sha256 提交，服务端校验一致才打印。 */
+    private void submitConfirmedPrint() {
+        if (submitting || serverPid == null || serverPid.isEmpty()) return;
+        submitting = true;
+        btnConfirm.setEnabled(false);
+        btnConfirm.setText("正在提交…");
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject(confirmParams == null ? "{}" : confirmParams);
+                body.put("type", "file");
+                body.put("preview_id", serverPid);
+                body.put("preview_sha256", confirmSha256 == null ? "" : confirmSha256);
+                String jid = new JSONObject(api.request("/api/print", "POST", body))
+                        .optString("job_id", "");
+                main.post(() -> {
+                    Toast.makeText(this, "提交成功 · 任务ID: "
+                            + (jid.isEmpty() ? "未知" : jid), Toast.LENGTH_LONG).show();
+                    setResult(RESULT_OK, new Intent().putExtra("job_id", jid));
+                    finish();
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    submitting = false;
+                    btnConfirm.setEnabled(true);
+                    btnConfirm.setText(R.string.confirm_print);
+                    boolean mismatch = e instanceof ApiClient.ApiException
+                            && "preview_mismatch".equals(((ApiClient.ApiException) e).errorCode);
+                    Toast.makeText(this, mismatch
+                            ? "预览与打印内容不一致，请重新预览"
+                            : "提交失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
     // ---------------- 文件读取 ----------------
 
     /** path 优先；content:// 先复制到 cache，PdfRenderer 需要可随机读的文件描述符。 */
@@ -326,6 +385,21 @@ public class PreviewActivity extends Activity {
         Intent i = new Intent(from, PreviewActivity.class);
         i.putExtra(EXTRA_URI, uri);
         i.putExtra(EXTRA_NAME, displayName);
+        return i;
+    }
+
+    /** 打印确认模式：展示服务端页图，确认后带 preview_id + preview_sha256 提交打印。 */
+    public static Intent intentForPrintConfirm(Activity from, Uri uri, String displayName,
+                                               String previewId, String sha256, int pages,
+                                               JSONObject printParams) {
+        Intent i = new Intent(from, PreviewActivity.class);
+        i.putExtra(EXTRA_URI, uri);
+        i.putExtra(EXTRA_NAME, displayName);
+        i.putExtra(EXTRA_PID, previewId);
+        i.putExtra(EXTRA_PAGES, pages);
+        i.putExtra(EXTRA_SHA256, sha256);
+        i.putExtra(EXTRA_PRINT_PARAMS, printParams == null ? "{}" : printParams.toString());
+        i.putExtra(EXTRA_CONFIRM_PRINT, true);
         return i;
     }
 

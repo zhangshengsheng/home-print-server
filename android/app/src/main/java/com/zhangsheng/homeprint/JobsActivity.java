@@ -26,9 +26,11 @@ public class JobsActivity extends Activity {
     private ApiClient api;
     private ListView list;
     private TextView tvDetail, tvHint, tvEmpty;
+    private Button btnConfirmDone, btnConfirmFail;
     private JobAdapter adapter;
     private List<JSONObject> jobs = new ArrayList<>();
     private String selectedId;
+    private String selectedStatus;
     private Runnable refreshTask;
 
     @Override
@@ -48,10 +50,17 @@ public class JobsActivity extends Activity {
         list.setOnItemClickListener((parent, view, pos, id) -> {
             if (pos >= jobs.size()) return;
             selectedId = jobs.get(pos).optString("job_id", "");
+            selectedStatus = jobs.get(pos).optString("status", "");
+            updateConfirmButtons();
             tvHint.setText("已选中任务，可点击下方按钮取消");
             loadDetail(selectedId);
         });
         findViewById(R.id.btn_cancel).setOnClickListener(v -> cancelSelected());
+        // F-47：unknown 任务人工修订
+        btnConfirmDone = findViewById(R.id.btn_confirm_done);
+        btnConfirmFail = findViewById(R.id.btn_confirm_fail);
+        btnConfirmDone.setOnClickListener(v -> confirmSelected("completed"));
+        btnConfirmFail.setOnClickListener(v -> confirmSelected("failed"));
         BottomBar.attach(this, R.id.bottom_nav_host, BottomBar.TAB_JOBS);
         refresh();
     }
@@ -197,6 +206,8 @@ public class JobsActivity extends Activity {
                 main.post(() -> {
                     tvDetail.setText(result);
                     tvDetail.setTextColor(statusColorValue(status));
+                    selectedStatus = status;
+                    updateConfirmButtons();
                 });
             } catch (Exception e) {
                 main.post(() -> tvDetail.setText("查询失败：" + e.getMessage()));
@@ -224,11 +235,53 @@ public class JobsActivity extends Activity {
                 main.post(() -> {
                     Toast.makeText(this, "已请求取消", Toast.LENGTH_SHORT).show();
                     selectedId = null;
+                    selectedStatus = null;
+                    updateConfirmButtons();
                     refresh();
                 });
             } catch (Exception e) {
                 main.post(() -> Toast.makeText(this, "取消失败：" + e.getMessage(),
                         Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    /** F-47：unknown 任务的人工确认操作，只在选中任务为 unknown 时出现。 */
+    private void updateConfirmButtons() {
+        boolean show = selectedId != null && "unknown".equals(selectedStatus);
+        btnConfirmDone.setVisibility(show ? View.VISIBLE : View.GONE);
+        btnConfirmFail.setVisibility(show ? View.VISIBLE : View.GONE);
+        btnConfirmDone.setEnabled(true);
+        btnConfirmFail.setEnabled(true);
+    }
+
+    /** POST /api/jobs/{id}/confirm，decision=completed|failed，成功后收起操作并刷新列表。 */
+    private void confirmSelected(String decision) {
+        if (selectedId == null || selectedId.isEmpty()) return;
+        btnConfirmDone.setEnabled(false);
+        btnConfirmFail.setEnabled(false);
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("decision", decision);
+                body.put("note", "");
+                api.request("/api/jobs/" + selectedId + "/confirm", "POST", body);
+                main.post(() -> {
+                    Toast.makeText(this, "已标记为"
+                            + ("completed".equals(decision) ? "已完成" : "失败"),
+                            Toast.LENGTH_SHORT).show();
+                    selectedId = null;
+                    selectedStatus = null;
+                    updateConfirmButtons();
+                    tvHint.setText("已人工确认任务状态");
+                    refresh();
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    updateConfirmButtons();
+                    Toast.makeText(this, "确认失败：" + e.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                });
             }
         }).start();
     }

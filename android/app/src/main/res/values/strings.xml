@@ -57,6 +57,10 @@
     <string name="preview_prev">上一页</string>
     <string name="preview_next">下一页</string>
     <string name="preview_file">预览文件</string>
+    <string name="confirm_print">确认打印</string>
+    <string name="skip_preview_print">跳过预览直接打印</string>
+    <string name="mark_completed">标记为已完成</string>
+    <string name="mark_failed">标记为失败</string>
     <string name="app_subtitle">远程打印 · 设备状态 · 文件备份</string>
     <string name="quick_actions">快捷操作</string>
     <string name="more">更多</string>

@@ -280,6 +280,17 @@
             android:layout_marginTop="@dimen/gap_xl"
             android:text="@string/submit" />
 
+        <!-- 免预览兜底路径：仅文件类型显示，服务端预览异常时仍可打印 -->
+        <Button
+            android:id="@+id/btn_direct_print"
+            style="@style/HPS.Button.Ghost"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="10dp"
+            android:text="@string/skip_preview_print"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/tv_result"
             style="@style/HPS.Body"
