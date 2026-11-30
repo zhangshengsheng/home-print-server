@@ -66,9 +66,12 @@ AUTH_FAIL_LIMIT = env_int("AUTH_FAIL_LIMIT", 10)
 AUTH_FAIL_WINDOW_SECONDS = env_int("AUTH_FAIL_WINDOW_SECONDS", 300)
 AUTH_BAN_SECONDS = env_int("AUTH_BAN_SECONDS", 900)
 
-# 6) 公网专用限流（更严格）；0 表示沿用通用 RATE_LIMIT_PER_MINUTE。
-PUBLIC_RATE_LIMIT_PER_MINUTE = env_int("PUBLIC_RATE_LIMIT_PER_MINUTE", 20)
-PUBLIC_RATE_LIMIT_BURST = env_int("PUBLIC_RATE_LIMIT_BURST", 5)
+# 6) 公网专用限流（比通用档严格）；0 表示沿用通用 RATE_LIMIT_PER_MINUTE。
+#    默认值按家庭自托管 + 官方 App 的轮询密度校准：设备页每 20s 并发 6 个请求
+#    （≈18/min）+ 任务页 5s 轮询（≈12/min），20/min 会把远程使用整个锁死（429），
+#    故 V1.6.12 起放宽到 90/min、突发 20，鉴权与防爆破语义不变。
+PUBLIC_RATE_LIMIT_PER_MINUTE = env_int("PUBLIC_RATE_LIMIT_PER_MINUTE", 90)
+PUBLIC_RATE_LIMIT_BURST = env_int("PUBLIC_RATE_LIMIT_BURST", 20)
 
 # ---------------- 服务 ----------------
 LISTEN_HOST = env("LISTEN_HOST", "0.0.0.0")
@@ -90,8 +93,8 @@ PRINT_TIMEOUT_SECONDS = env_int("PRINT_TIMEOUT_SECONDS", 300)
 SCAN_TIMEOUT_SECONDS = env_int("SCAN_TIMEOUT_SECONDS", 300)
 CAPABILITY_CACHE_SECONDS = env_int("CAPABILITY_CACHE_SECONDS", 300)
 DEVICE_STATUS_CACHE_SECONDS = env_int("DEVICE_STATUS_CACHE_SECONDS", 60)
-RATE_LIMIT_PER_MINUTE = env_int("RATE_LIMIT_PER_MINUTE", 60)
-RATE_LIMIT_BURST = env_int("RATE_LIMIT_BURST", 20)
+RATE_LIMIT_PER_MINUTE = env_int("RATE_LIMIT_PER_MINUTE", 120)
+RATE_LIMIT_BURST = env_int("RATE_LIMIT_BURST", 30)
 
 # ---------------- 内置 Android 客户端 ----------------
 # APK 在构建镜像时随代码一起 COPY 进来，不依赖 NAS 本地文件
