@@ -3,7 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>家庭打印 · Home Print</title>
+<script>
+// 首帧前应用主题：优先用户手动选择（localStorage），否则跟随系统深浅色
+try{document.documentElement.setAttribute("data-theme",localStorage.getItem("homeprint.theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"))}catch(e){}
+</script>
 <style>
   :root{
     --bg:#f4f6fa;
@@ -27,14 +32,102 @@
     --shadow:0 18px 50px rgba(15,23,42,.07),0 2px 8px rgba(15,23,42,.04);
     --shadow-sm:0 4px 14px rgba(15,23,42,.05);
     --font:"Inter","SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+    --text-2:#3c4a5e;
+    --text-3:#475569;
+    --faint:#8b97a8;
+    --faint-2:#96a1b2;
+    --chev:#b2bccb;
+    --icon-muted:#64748b;
+    --ink-k:#1f2329;
+    --ok-strong:#087a54;
+    --warn-text:#8a4b05;
+    --danger-text:#9f1d1d;
+    --toast-bg:#152033;
+    --toast-ok:#087a54;
+    --toast-err:#9f1d1d;
+    --progress-bg:#eaf2ff;
+    --progress-text:#1d4ed8;
+    --violet:#7c3aed;
+    --tab-bg:#f1f5f9;
+    --tab-active:#ffffff;
+    --tab-shadow:0 2px 8px rgba(15,23,42,.08);
+    --input-bg:#ffffff;
+    --drop-border:#c8d4e4;
+    --drop-hover-bg:#f4f8ff;
+    --skeleton-a:#f1f5f9;
+    --skeleton-b:#e8eef6;
+    --backdrop:rgba(15,23,42,.36);
+    --modal-border:rgba(255,255,255,.5);
+    --scrollbar:#dbe3ee;
+    --thumb-on:#7FA6E8;
+    --conn-bg:rgba(255,255,255,.7);
+    --glow-1:rgba(37,99,235,.09);
+    --glow-2:rgba(15,159,110,.07);
+    --pv-a:#eef4ff;
+    --pv-b:#dbe8ff;
+  }
+  /* 深色模式：默认跟随系统（head 内联脚本初始化），手动切换后以 data-theme 覆盖并写入 localStorage */
+  [data-theme="dark"]{
+    --bg:#0d1524;
+    --surface:#131d31;
+    --surface-2:#18243a;
+    --surface-3:#1e2c46;
+    --text:#e7edf8;
+    --muted:#9aa8bf;
+    --line:rgba(148,163,184,.14);
+    --line-strong:rgba(148,163,184,.26);
+    --accent:#3b82f6;
+    --accent-strong:#60a5fa;
+    --accent-soft:rgba(59,130,246,.18);
+    --ok:#34d399;
+    --ok-soft:rgba(16,185,129,.16);
+    --warn:#fbbf24;
+    --warn-soft:rgba(245,158,11,.15);
+    --danger:#f87171;
+    --danger-soft:rgba(239,68,68,.16);
+    --shadow:0 18px 50px rgba(0,0,0,.45),0 2px 8px rgba(0,0,0,.3);
+    --shadow-sm:0 4px 14px rgba(0,0,0,.32);
+    --text-2:#bcc8da;
+    --text-3:#9aa8bf;
+    --faint:#7e8ca4;
+    --faint-2:#6e7d95;
+    --chev:#52607a;
+    --icon-muted:#8b9ab3;
+    --ink-k:#cdd7e6;
+    --ok-strong:#34d399;
+    --warn-text:#fcd34d;
+    --danger-text:#fca5a5;
+    --toast-bg:#22314e;
+    --toast-ok:#065f46;
+    --toast-err:#7f1d1d;
+    --progress-bg:rgba(59,130,246,.16);
+    --progress-text:#93c5fd;
+    --violet:#a78bfa;
+    --tab-bg:rgba(148,163,184,.12);
+    --tab-active:#223049;
+    --tab-shadow:0 2px 8px rgba(0,0,0,.35);
+    --input-bg:#0f1a2e;
+    --drop-border:rgba(148,163,184,.35);
+    --drop-hover-bg:rgba(59,130,246,.08);
+    --skeleton-a:#18243a;
+    --skeleton-b:#1f2d47;
+    --backdrop:rgba(2,6,18,.62);
+    --modal-border:rgba(148,163,184,.18);
+    --scrollbar:#2a3a57;
+    --thumb-on:#60a5fa;
+    --conn-bg:rgba(19,29,49,.72);
+    --glow-1:rgba(37,99,235,.15);
+    --glow-2:rgba(16,185,129,.09);
+    --pv-a:rgba(59,130,246,.16);
+    --pv-b:rgba(59,130,246,.05);
   }
   *{box-sizing:border-box}
   html{scroll-behavior:smooth}
   body{
     margin:0;min-height:100vh;color:var(--text);font-family:var(--font);font-size:14px;
     background:
-      radial-gradient(900px 500px at 8% -8%,rgba(37,99,235,.09),transparent 60%),
-      radial-gradient(700px 420px at 100% 0%,rgba(15,159,110,.07),transparent 55%),
+      radial-gradient(900px 500px at 8% -8%,var(--glow-1),transparent 60%),
+      radial-gradient(700px 420px at 100% 0%,var(--glow-2),transparent 55%),
       var(--bg);
     -webkit-font-smoothing:antialiased;
   }
@@ -56,9 +149,9 @@
   .brand h1{font-size:18px;line-height:1.2;margin:0;letter-spacing:-.01em}
   .brand p{font-size:11.5px;color:var(--muted);margin:4px 0 0;letter-spacing:.08em;text-transform:uppercase}
   .top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-  .conn{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;font-size:12.5px;font-weight:650;border:1px solid var(--line);background:rgba(255,255,255,.7)}
+  .conn{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;font-size:12.5px;font-weight:650;border:1px solid var(--line);background:var(--conn-bg)}
   .conn .dot{width:7px;height:7px;border-radius:50%;background:#94a3b8;box-shadow:0 0 0 3px rgba(148,163,184,.16)}
-  .conn.online{color:#087a54;background:var(--ok-soft);border-color:rgba(15,159,110,.18)}
+  .conn.online{color:var(--ok-strong);background:var(--ok-soft);border-color:rgba(15,159,110,.18)}
   .conn.online .dot{background:var(--ok);box-shadow:0 0 0 3px rgba(15,159,110,.16)}
   .conn.offline{color:var(--danger);background:var(--danger-soft);border-color:rgba(220,38,38,.16)}
   .conn.offline .dot{background:var(--danger)}
@@ -81,8 +174,8 @@
   @keyframes spin{to{transform:rotate(360deg)}}
   .link-btn{border:0;background:transparent;color:var(--accent);font-size:12.5px;font-weight:650;padding:4px 2px;border-radius:6px}
   .link-btn:hover{text-decoration:underline}
-  .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:650;background:var(--surface-3);color:#475569;border:1px solid transparent}
-  .pill.ok{background:var(--ok-soft);color:#087a54}
+  .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:650;background:var(--surface-3);color:var(--text-3);border:1px solid transparent}
+  .pill.ok{background:var(--ok-soft);color:var(--ok-strong)}
   .pill.warn{background:var(--warn-soft);color:var(--warn)}
   .pill.danger{background:var(--danger-soft);color:var(--danger)}
   .pill.info{background:var(--accent-soft);color:var(--accent-strong)}
@@ -91,7 +184,7 @@
   .hero{display:grid;grid-template-columns:1.35fr .9fr;gap:18px;margin-bottom:18px}
   .hero-main{padding:22px}
   .hero-head{display:flex;align-items:flex-start;gap:14px}
-  .printer-visual{width:64px;height:64px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(145deg,#eef4ff,#dbe8ff);color:var(--accent);border:1px solid rgba(37,99,235,.12)}
+  .printer-visual{width:64px;height:64px;border-radius:19px;display:grid;place-items:center;background:linear-gradient(145deg,var(--pv-a),var(--pv-b));color:var(--accent);border:1px solid rgba(37,99,235,.12)}
   .printer-visual .icon{width:32px;height:32px;stroke-width:1.45}
   .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:4px}
   .hero-head h2{font-size:23px;line-height:1.2;margin:0;letter-spacing:-.02em}
@@ -102,18 +195,18 @@
   .metric{background:var(--surface-2);border:1px solid var(--line);border-radius:14px;padding:12px 13px;min-width:0}
   .metric span{font-size:11.5px;color:var(--muted);display:block;margin-bottom:5px}
   .metric strong{font-size:17px;letter-spacing:-.01em;display:block;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .metric small{font-size:10.5px;color:#8b97a8;display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .metric small{font-size:10.5px;color:var(--faint);display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .hero-side{padding:20px 20px 18px;display:flex;flex-direction:column}
   .card-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:750;letter-spacing:-.01em;margin-bottom:8px}
   .supply-row{display:flex;gap:12px;padding:13px 0;border-top:1px solid var(--line)}
-  .supply-icon{width:38px;height:38px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;color:#64748b;flex:none}
+  .supply-icon{width:38px;height:38px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;color:var(--icon-muted);flex:none}
   .supply-icon .icon{width:19px;height:19px}
   .supply-row>div:last-child{min-width:0}
   .supply-row span{display:block;font-size:11.5px;color:var(--muted);margin-bottom:2px}
   .supply-row strong{display:block;font-size:14px;line-height:1.35}
-  .supply-row small{display:block;font-size:10.5px;color:#8b97a8;margin-top:3px;line-height:1.4}
-  .notice{margin-top:auto;padding:10px 12px;border-radius:12px;background:var(--warn-soft);color:#8a4b05;font-size:11.5px;line-height:1.5;border:1px solid rgba(180,83,9,.12)}
-  .notice.danger{background:var(--danger-soft);color:#9f1d1d;border-color:rgba(220,38,38,.12)}
+  .supply-row small{display:block;font-size:10.5px;color:var(--faint);margin-top:3px;line-height:1.4}
+  .notice{margin-top:auto;padding:10px 12px;border-radius:12px;background:var(--warn-soft);color:var(--warn-text);font-size:11.5px;line-height:1.5;border:1px solid rgba(180,83,9,.12)}
+  .notice.danger{background:var(--danger-soft);color:var(--danger-text);border-color:rgba(220,38,38,.12)}
 
   /* 墨水监控：四色独立余量 + 剩余天数 */
   .ink-bars{display:grid;gap:9px;padding:13px 0 4px;border-top:1px solid var(--line)}
@@ -122,10 +215,10 @@
   .ink-bar .track{height:7px;border-radius:99px;background:var(--surface-3);overflow:hidden}
   .ink-bar .fill{display:block;height:100%;border-radius:99px;transition:width .45s ease}
   .ink-bar .val{font-size:11.5px;text-align:right;font-variant-numeric:tabular-nums;line-height:1.35}
-  .ink-bar .val em{display:block;font-style:normal;font-size:10px;color:#8b97a8}
+  .ink-bar .val em{display:block;font-style:normal;font-size:10px;color:var(--faint)}
   .ink-bar.low .val{color:var(--warn);font-weight:700}
   .ink-bar.critical .val{color:var(--danger);font-weight:700}
-  .ink-monitor{font-size:10.5px;color:#8b97a8;line-height:1.55;padding-top:8px}
+  .ink-monitor{font-size:10.5px;color:var(--faint);line-height:1.55;padding-top:8px}
   .ink-monitor b{color:var(--text);font-weight:600}
 
   /* content */
@@ -134,25 +227,26 @@
   .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:18px}
   .card-head h3{font-size:16px;margin:0;letter-spacing:-.01em}
   .card-head p{font-size:12px;color:var(--muted);margin:5px 0 0;line-height:1.5}
-  .hint{font-size:10.5px;color:#8b97a8;background:var(--surface-2);border:1px solid var(--line);padding:5px 9px;border-radius:999px;white-space:nowrap}
-  .tabs{display:flex;gap:4px;background:#f1f5f9;border-radius:13px;padding:4px;margin-bottom:18px}
+  .hint{font-size:10.5px;color:var(--faint);background:var(--surface-2);border:1px solid var(--line);padding:5px 9px;border-radius:999px;white-space:nowrap}
+  .tabs{display:flex;gap:4px;background:var(--tab-bg);border-radius:13px;padding:4px;margin-bottom:18px}
   .tab{flex:1;border:0;background:transparent;padding:9px 8px;border-radius:10px;font-size:13px;font-weight:650;color:var(--muted);transition:.18s ease}
   .tab:hover{color:var(--text)}
-  .tab.active{background:#fff;color:var(--text);box-shadow:0 2px 8px rgba(15,23,42,.08)}
+  .tab:active{transform:translateY(1px)}
+  .tab.active{background:var(--tab-active);color:var(--text);box-shadow:var(--tab-shadow)}
   .pane{margin-bottom:4px}
-  label{display:block;font-size:12px;font-weight:650;color:#3c4a5e;margin:0 0 7px}
+  label{display:block;font-size:12px;font-weight:650;color:var(--text-2);margin:0 0 7px}
   input[type=text],input[type=password],input[type=number],select,textarea{
-    width:100%;border:1px solid var(--line-strong);background:#fff;border-radius:12px;padding:10px 12px;font-size:13.5px;outline:none;transition:.18s ease
+    width:100%;border:1px solid var(--line-strong);background:var(--input-bg);border-radius:12px;padding:10px 12px;font-size:13.5px;outline:none;transition:.18s ease
   }
   input:focus,select:focus,textarea:focus{border-color:rgba(37,99,235,.55);box-shadow:0 0 0 4px rgba(37,99,235,.1)}
   textarea{min-height:126px;resize:vertical;line-height:1.65}
-  select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#64748b 50%),linear-gradient(135deg,#64748b 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:34px}
-  .dropzone{border:1.5px dashed #c8d4e4;background:var(--surface-2);border-radius:16px;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:24px 18px;transition:.2s ease;cursor:pointer}
-  .dropzone:hover,.dropzone.dragover{border-color:var(--accent);background:#f4f8ff}
-  .dropzone .drop-icon{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:#fff;border:1px solid var(--line);color:var(--accent);margin-bottom:4px;box-shadow:var(--shadow-sm)}
+  select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--icon-muted) 50%),linear-gradient(135deg,var(--icon-muted) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:34px}
+  .dropzone{border:1.5px dashed var(--drop-border);background:var(--surface-2);border-radius:16px;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:24px 18px;transition:.2s ease;cursor:pointer}
+  .dropzone:hover,.dropzone.dragover{border-color:var(--accent);background:var(--drop-hover-bg)}
+  .dropzone .drop-icon{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);color:var(--accent);margin-bottom:4px;box-shadow:var(--shadow-sm)}
   .dropzone strong{font-size:13.5px}
   .dropzone span{font-size:11.5px;color:var(--muted)}
-  .file-info{margin-top:10px;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:12px;max-width:100%}
+  .file-info{margin-top:10px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:12px;max-width:100%}
   .file-info .icon{width:16px;height:16px;color:var(--accent)}
   .file-info b{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
   .preview-row{margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -172,14 +266,14 @@
   #pvPage.zoomed{max-width:none;max-height:none;cursor:zoom-out;transform:scale(1.7)}
   .preview-thumbs{flex:none;display:flex;gap:8px;overflow-x:auto;padding:10px 2px 0;scrollbar-width:thin}
   .preview-thumbs img{height:84px;flex:none;border-radius:8px;border:2px solid transparent;background:#fff;cursor:pointer;object-fit:contain}
-  .preview-thumbs img.on{border-color:#7FA6E8;box-shadow:0 0 0 3px rgba(127,166,232,.2)}
+  .preview-thumbs img.on{border-color:var(--thumb-on);box-shadow:0 0 0 3px rgba(127,166,232,.2)}
   .preview-nav{flex:none;display:flex;align-items:center;justify-content:center;gap:14px;padding-top:10px}
   .preview-nav .btn{padding:7px 14px;font-size:12px}
   .preview-nav .btn:disabled{opacity:.4;cursor:not-allowed}
   .options{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
   .options-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-  .options-head h4{font-size:13px;margin:0;color:#3c4a5e}
-  .opt-note{font-size:11px;font-weight:400;color:#8b97a8;margin-left:6px}
+  .options-head h4{font-size:13px;margin:0;color:var(--text-2)}
+  .opt-note{font-size:11px;font-weight:400;color:var(--faint);margin-left:6px}
   .opt-head-right{display:flex;align-items:center;gap:10px;min-width:0}
   .opt-head-right .hint{white-space:nowrap}
   .form-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
@@ -189,7 +283,7 @@
   .submit-row{display:flex;align-items:center;gap:14px;margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
   .submit-row .btn-primary{margin-left:auto;min-width:132px;height:44px}
   .msg{font-size:12px;line-height:1.5;flex:1;min-width:0}
-  .msg.ok{color:#087a54}
+  .msg.ok{color:var(--ok-strong)}
   .msg.err{color:var(--danger)}
   .msg.info{color:var(--accent-strong)}
 
@@ -217,38 +311,38 @@
   .srv-note{flex-basis:100%;display:none;font-size:11.5px;line-height:1.65;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
   .srv-note.show{display:block}
   .srv-note code{display:inline-block;margin:3px 0;background:var(--surface-3);color:var(--accent-strong);border-radius:6px;padding:2px 7px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-  .srv-note.ok{color:#087a54}
+  .srv-note.ok{color:var(--ok-strong)}
   .srv-note.err{color:var(--danger)}
   .srv-note .srv-trace{display:block;margin-top:6px;font-size:10.5px;color:var(--muted);opacity:.85}
   .srv-note a{color:var(--accent-strong)}
   .jobs-list{display:flex;flex-direction:column;max-height:600px;overflow:auto;margin:0 -8px;padding:0 8px}
   .jobs-list::-webkit-scrollbar{width:8px}
-  .jobs-list::-webkit-scrollbar-thumb{background:#dbe3ee;border-radius:99px}
+  .jobs-list::-webkit-scrollbar-thumb{background:var(--scrollbar);border-radius:99px}
   .job-item{display:flex;align-items:flex-start;gap:11px;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:13px 6px;border-radius:12px;transition:.16s ease}
   .job-item:last-child{border-bottom:0}
   .job-item:hover{background:var(--surface-2)}
-  .job-icon{width:38px;height:38px;border-radius:11px;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;color:#64748b;flex:none}
+  .job-icon{width:38px;height:38px;border-radius:11px;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;color:var(--icon-muted);flex:none}
   .job-icon .icon{width:18px;height:18px}
   .job-body{min-width:0;flex:1;display:block}
   .job-top{display:flex;align-items:center;gap:8px;justify-content:space-between}
   .job-top strong{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-  .status{flex:none;font-size:10.5px;font-weight:700;border-radius:999px;padding:3px 7px;background:var(--surface-3);color:#475569}
-  .status.ok{background:var(--ok-soft);color:#087a54}
+  .status{flex:none;font-size:10.5px;font-weight:700;border-radius:999px;padding:3px 7px;background:var(--surface-3);color:var(--text-3)}
+  .status.ok{background:var(--ok-soft);color:var(--ok-strong)}
   .status.info{background:var(--accent-soft);color:var(--accent-strong)}
-  .status.progress{background:#eaf2ff;color:#1d4ed8}
+  .status.progress{background:var(--progress-bg);color:var(--progress-text)}
   .status.warn{background:var(--warn-soft);color:var(--warn)}
   .status.danger{background:var(--danger-soft);color:var(--danger)}
   .job-meta{display:block;font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .job-time{display:block;font-size:10.5px;color:#96a1b2;margin-top:4px}
-  .jobs-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:10.5px;color:#96a1b2}
+  .job-time{display:block;font-size:10.5px;color:var(--faint-2);margin-top:4px}
+  .jobs-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:10.5px;color:var(--faint-2)}
   .empty{text-align:center;color:var(--muted);font-size:12px;padding:34px 10px;border:1px dashed var(--line-strong);border-radius:14px;background:var(--surface-2)}
-  .skeleton{height:58px;border-radius:12px;background:linear-gradient(90deg,#f1f5f9 25%,#e8eef6 37%,#f1f5f9 63%);background-size:400% 100%;animation:shimmer 1.4s ease infinite;margin-bottom:8px}
+  .skeleton{height:58px;border-radius:12px;background:linear-gradient(90deg,var(--skeleton-a) 25%,var(--skeleton-b) 37%,var(--skeleton-a) 63%);background-size:400% 100%;animation:shimmer 1.4s ease infinite;margin-bottom:8px}
   @keyframes shimmer{0%{background-position:100% 0}100%{background-position:0 0}}
 
   /* modal */
-  .modal-backdrop{position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.36);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:20px;animation:fadeIn .18s ease}
+  .modal-backdrop{position:fixed;inset:0;z-index:50;background:var(--backdrop);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:20px;animation:fadeIn .18s ease}
   @keyframes fadeIn{from{opacity:0}to{opacity:1}}
-  .modal{width:520px;max-width:100%;max-height:90vh;overflow:auto;background:#fff;border:1px solid rgba(255,255,255,.5);border-radius:22px;box-shadow:0 30px 80px rgba(15,23,42,.24);padding:24px;animation:pop .2s ease}
+  .modal{width:520px;max-width:100%;max-height:90vh;overflow:auto;background:var(--surface);border:1px solid var(--modal-border);border-radius:22px;box-shadow:0 30px 80px rgba(15,23,42,.24);padding:24px;animation:pop .2s ease}
   .modal:focus{outline:none}
   .modal-wide{width:760px}
   @keyframes pop{from{transform:translateY(8px) scale(.985);opacity:.6}to{transform:none;opacity:1}}
@@ -266,7 +360,7 @@
   .detail-cell{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;min-width:0}
   .detail-cell span{display:block;font-size:10.5px;color:var(--muted);margin-bottom:4px}
   .detail-cell strong{display:block;font-size:12.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .detail-section h4{font-size:12.5px;margin:0 0 8px;color:#3c4a5e}
+  .detail-section h4{font-size:12.5px;margin:0 0 8px;color:var(--text-2)}
   .timeline{display:flex;flex-direction:column;gap:0}
   .event{display:flex;gap:11px;position:relative;padding-bottom:14px}
   .event:before{content:"";position:absolute;left:4px;top:13px;bottom:0;width:1px;background:var(--line-strong)}
@@ -276,10 +370,55 @@
   .event strong{display:block;font-size:12px}
   .event span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
   .code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;overflow:auto;max-height:180px;white-space:pre-wrap;word-break:break-word}
-  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:80;background:#152033;color:#fff;font-size:12.5px;font-weight:550;padding:10px 16px;border-radius:999px;box-shadow:0 12px 30px rgba(15,23,42,.25);animation:toastIn .2s ease}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:80;background:var(--toast-bg);color:#fff;font-size:12.5px;font-weight:550;padding:10px 16px;border-radius:999px;box-shadow:0 12px 30px rgba(15,23,42,.25);animation:toastIn .2s ease}
   @keyframes toastIn{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
-  .toast.err{background:#9f1d1d}
-  .toast.ok{background:#087a54}
+  .toast.err{background:var(--toast-err)}
+  .toast.ok{background:var(--toast-ok)}
+
+  /* 卡片 hover 过渡与按压反馈 */
+  .card{transition:border-color .18s ease,box-shadow .18s ease,transform .18s ease}
+  .card:hover{border-color:var(--line-strong)}
+  .icon-btn:active{transform:scale(.92)}
+  .link-btn:active{opacity:.6}
+
+  /* 任务卡片内的操作按钮 */
+  .job-item{cursor:pointer}
+  .job-item:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .job-item>.icon.job-chev{color:var(--chev);margin-top:4px;flex:none}
+  .job-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+  .btn-xs{padding:5px 10px;font-size:11.5px;border-radius:9px;gap:5px}
+  .btn-xs-danger{background:var(--danger-soft);border-color:transparent;color:var(--danger)}
+  .btn-xs-ok{background:var(--ok-soft);border-color:transparent;color:var(--ok-strong)}
+  .detail-actions{display:flex;gap:10px;flex-wrap:wrap}
+
+  /* 用量统计卡（F-19） */
+  .usage-card{padding:20px;margin-bottom:18px}
+  .usage-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .usage-note{margin-top:12px;font-size:11px;color:var(--faint);line-height:1.5}
+  .seg{display:inline-flex;gap:2px;background:var(--tab-bg);border-radius:11px;padding:3px;flex:none}
+  .seg button{border:0;background:transparent;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:650;color:var(--muted);transition:.18s ease;white-space:nowrap}
+  .seg button:hover{color:var(--text)}
+  .seg button.active{background:var(--tab-active);color:var(--text);box-shadow:var(--tab-shadow)}
+
+  /* 批量打印（F-21） */
+  .batch-list{margin-top:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);max-height:190px;overflow:auto}
+  .batch-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px}
+  .batch-item:last-child{border-bottom:0}
+  .batch-item .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .batch-item .sz{color:var(--muted);font-variant-numeric:tabular-nums;flex:none}
+  .batch-summary{margin-top:8px;font-size:11.5px;color:var(--muted)}
+
+  /* 墨量 7 天趋势（§13，手写 SVG） */
+  .title-actions{display:flex;align-items:center;gap:10px;flex:none}
+  .ink-trend{border-top:1px solid var(--line);margin-top:2px;padding-top:10px}
+  .trend-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+  .trend-title{font-size:11.5px;color:var(--muted);font-weight:650}
+  .trend-keys{display:flex;gap:8px;flex-wrap:wrap}
+  .trend-key{display:inline-flex;align-items:center;gap:4px;font-size:10px;color:var(--muted)}
+  .trend-key i{width:8px;height:8px;border-radius:50%;flex:none}
+  .trend-svg{display:block;width:100%;height:auto}
+  .trend-foot{margin-top:4px;font-size:10.5px;color:var(--faint);line-height:1.5}
+  .trend-empty{font-size:11.5px;color:var(--muted);padding:14px 10px;text-align:center;border:1px dashed var(--line-strong);border-radius:12px;background:var(--surface-2)}
 
   @media (max-width:980px){
     .hero,.content-grid{grid-template-columns:1fr}
@@ -291,17 +430,24 @@
     .topbar{align-items:flex-start;flex-wrap:wrap}
     .top-actions{width:100%;justify-content:space-between}
     .brand p{display:none}
-    .hero-main,.print-card,.hero-side,.jobs-card{padding:16px}
+    .brand-mark{width:40px;height:40px;border-radius:13px}
+    .hero-main,.print-card,.hero-side,.jobs-card,.usage-card{padding:16px}
+    .card-head{flex-wrap:wrap}
     .hero-grid{grid-template-columns:1fr 1fr}
     .hero-grid .metric:last-child{grid-column:1/-1}
+    .usage-grid{grid-template-columns:1fr 1fr}
+    .tabs{margin-bottom:14px}
+    .tab{font-size:12.5px;padding:8px 4px}
     .form-grid{grid-template-columns:1fr 1fr}
     .detail-grid{grid-template-columns:1fr 1fr}
     .modal-wide{width:100%}
     .submit-row{flex-wrap:wrap}
     .submit-row .btn-primary{width:100%;margin-left:0}
+    .jobs-list{max-height:420px}
   }
   @media (max-width:460px){
     .hero-grid,.form-grid,.detail-grid{grid-template-columns:1fr}
+    .usage-grid{grid-template-columns:1fr 1fr}
     .hero-head h2{font-size:20px}
     .top-actions .btn span{display:none}
   }
@@ -311,13 +457,13 @@
   /* 设备信息分色：型号/固件/序列号/累计/卡纸各自可辨 */
   .device-meta{display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;margin-top:5px;font-size:11.5px;line-height:1.6}
   .device-meta .dm{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-  .device-meta .dm-model{color:#152033;font-weight:650}
-  .device-meta .dm-fw{color:#2563eb;font-variant-numeric:tabular-nums}
-  .device-meta .dm-sn{color:#0f9f6e;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
-  .device-meta .dm-pages{color:#7c3aed;font-weight:600;font-variant-numeric:tabular-nums}
-  .device-meta .dm-jam{color:#b45309;font-weight:600}
-  .device-meta .dm-jam.bad{color:#dc2626}
-  .device-meta .dm-dot{color:#cbd5e1}
+  .device-meta .dm-model{color:var(--text);font-weight:650}
+  .device-meta .dm-fw{color:var(--accent);font-variant-numeric:tabular-nums}
+  .device-meta .dm-sn{color:var(--ok);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+  .device-meta .dm-pages{color:var(--violet);font-weight:600;font-variant-numeric:tabular-nums}
+  .device-meta .dm-jam{color:var(--warn);font-weight:600}
+  .device-meta .dm-jam.bad{color:var(--danger)}
+  .device-meta .dm-dot{color:var(--chev)}
 
   /* 设置面板 */
   .settings-section{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}
@@ -325,13 +471,13 @@
   .settings-section h4{margin:0 0 4px;font-size:13.5px;letter-spacing:-.01em}
   .settings-section .desc{margin:0 0 12px;font-size:11.5px;color:var(--muted);line-height:1.55}
   .switch{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);margin-bottom:10px}
-  .switch span{font-size:12.5px;color:#3c4a5e;line-height:1.4}
+  .switch span{font-size:12.5px;color:var(--text-2);line-height:1.4}
   .switch small{display:block;color:var(--muted);font-size:10.5px;margin-top:2px}
   .switch input{width:17px;height:17px;accent-color:var(--accent);flex:none}
   .backup-stats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
   .stat-chip{flex:1;min-width:104px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:9px 11px;font-size:11px;color:var(--muted)}
   .stat-chip b{display:block;color:var(--text);font-size:14px;margin-bottom:2px;font-variant-numeric:tabular-nums}
-  .backup-list{max-height:224px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+  .backup-list{max-height:224px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
   .backup-item{display:flex;align-items:center;gap:9px;padding:9px 11px;border-bottom:1px solid var(--line);font-size:12px}
   .backup-item:last-child{border-bottom:0}
   .backup-item .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
@@ -362,6 +508,8 @@
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M4 12h16"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/><path d="M10 5h4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
 </svg>
 
 <div class="app">
@@ -375,6 +523,7 @@
     </div>
     <div class="top-actions">
       <div id="conn" class="conn loading"><span class="dot"></span><span id="connText">连接中</span></div>
+      <button id="themeToggle" class="icon-btn" type="button" title="切换深浅色" aria-label="切换深浅色"></button>
       <button id="settingsBtn" class="btn btn-ghost" type="button">
         <svg class="icon"><use href="#i-gear"/></svg><span>设置</span>
       </button>
@@ -424,7 +573,10 @@
       <aside class="card hero-side">
         <div class="card-title">
           <span>耗材与纸张</span>
-          <button id="refreshDevice" class="link-btn" type="button">刷新</button>
+          <span class="title-actions">
+            <button id="pollInk" class="link-btn" type="button">立即采样</button>
+            <button id="refreshDevice" class="link-btn" type="button">刷新</button>
+          </span>
         </div>
         <div class="supply-row">
           <div class="supply-icon"><svg class="icon"><use href="#i-ink"/></svg></div>
@@ -435,6 +587,7 @@
           </div>
         </div>
         <div id="inkBars" class="ink-bars hidden"></div>
+        <div id="inkTrend" class="ink-trend hidden" aria-label="墨量 7 天趋势"></div>
         <div class="supply-row">
           <div class="supply-icon"><svg class="icon"><use href="#i-paper"/></svg></div>
           <div>
@@ -446,6 +599,27 @@
         <div id="inkMonitor" class="ink-monitor hidden"></div>
         <div id="reasonBox" class="notice hidden"></div>
       </aside>
+    </section>
+
+    <section class="card usage-card" aria-label="用量统计">
+      <div class="card-head">
+        <div>
+          <h3>用量统计</h3>
+          <p>按任务提交记录估算打印量，供耗材采购参考</p>
+        </div>
+        <div class="seg" role="group" aria-label="统计周期切换">
+          <button type="button" data-days="7">7 天</button>
+          <button type="button" data-days="30" class="active">30 天</button>
+          <button type="button" data-days="90">90 天</button>
+        </div>
+      </div>
+      <div class="usage-grid">
+        <div class="metric"><span>任务数</span><strong id="usageTasks">—</strong><small>周期内提交的任务</small></div>
+        <div class="metric"><span>估算页数</span><strong id="usagePages">—</strong><small>文档页 × 份数</small></div>
+        <div class="metric"><span>彩色任务</span><strong id="usageColor">—</strong><small>未指定黑白按彩色计</small></div>
+        <div class="metric"><span>黑白任务</span><strong id="usageMono">—</strong><small>明确指定黑白</small></div>
+      </div>
+      <div id="usageNote" class="usage-note"></div>
     </section>
 
     <div class="content-grid">
@@ -462,6 +636,7 @@
           <button class="tab active" data-type="text" type="button" role="tab" aria-selected="true">文字</button>
           <button class="tab" data-type="file" type="button" role="tab" aria-selected="false">文件</button>
           <button class="tab" data-type="raw" type="button" role="tab" aria-selected="false">原始数据</button>
+          <button class="tab" data-type="batch" type="button" role="tab" aria-selected="false">批量</button>
         </div>
 
         <div id="pane-text" class="pane">
@@ -494,6 +669,17 @@
             <option value="pcl">PCL</option>
             <option value="other">其他</option>
           </select>
+        </div>
+
+        <div id="pane-batch" class="pane hidden">
+          <div id="batchZone" class="dropzone" tabindex="0" role="button" aria-label="选择多个 PDF 文件">
+            <input id="batchFiles" type="file" multiple accept=".pdf,application/pdf" hidden>
+            <div class="drop-icon"><svg class="icon"><use href="#i-upload"/></svg></div>
+            <strong>点击选择多个 PDF，按顺序合并打印</strong>
+            <span>最多 20 个文件、合计 100 MB；合并为一份 PDF 后提交，不走预览</span>
+          </div>
+          <div id="batchList" class="batch-list hidden"></div>
+          <div id="batchSummary" class="batch-summary hidden"></div>
         </div>
 
         <div class="options">
@@ -753,12 +939,19 @@
   "use strict";
 
   const STORAGE_KEY = "homeprint.apiKey";
+  const THEME_KEY = "homeprint.theme";
+  // 可取消状态（F-23）与 unknown 人工确认（F-47）
+  const CANCELABLE = ["queued", "preparing", "submitted", "printing", "cancel_requested"];
+  // 与服务端 MAX_FILES_PER_BATCH / MAX_BATCH_TOTAL_MB 对齐（F-21）
+  const BATCH_MAX_FILES = 20;
+  const BATCH_MAX_TOTAL_MB = 100;
   const $ = (id) => document.getElementById(id);
   const state = {
     apiKey: "",
     connected: false,
     type: "text",
     file: null,
+    batchFiles: [],
     jobs: [],
     device: null,
     system: null,
@@ -771,6 +964,7 @@
     pvUrl: null,
     pvRevoke: null,
     pvBlobs: [],
+    usageDays: 30,
   };
 
   const STATUS = {
@@ -785,8 +979,8 @@
     unknown: ["状态未知", "warn"],
   };
 
-  // 四色墨水对应的品牌色（用于余量条）
-  const INK_COLORS = { C: "#06b6d4", M: "#db2777", Y: "#eab308", K: "#1f2329" };
+  // 四色墨水对应的品牌色（用于余量条与趋势线）；K 用变量以便深色模式下可读
+  const INK_COLORS = { C: "#06b6d4", M: "#db2777", Y: "#eab308", K: "var(--ink-k)" };
 
   const STATE_LABELS = {
     idle: "空闲",
@@ -923,6 +1117,12 @@
     return id ? String(id).slice(0, 8) : "—";
   }
 
+  function formatSize(bytes) {
+    const b = Number(bytes) || 0;
+    if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB";
+    return Math.max(1, Math.round(b / 1024)) + " KB";
+  }
+
   function typeLabel(job) {
     const t = job.type || "";
     if (t === "scan") return "扫描";
@@ -1055,6 +1255,46 @@
     else sessionStorage.setItem(STORAGE_KEY, key);
   }
 
+  // ---- 深浅色主题：默认跟随系统，手动切换写入 localStorage 并以 data-theme 覆盖 ----
+  function systemTheme() {
+    try {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    } catch (_) {
+      return "light";
+    }
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    const btn = $("themeToggle");
+    if (!btn) return;
+    btn.title = theme === "dark" ? "切换为浅色" : "切换为深色";
+    btn.setAttribute("aria-label", btn.title);
+    btn.innerHTML = '<svg class="icon"><use href="#' + (theme === "dark" ? "i-sun" : "i-moon") + '"/></svg>';
+  }
+
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    const next = cur === "dark" ? "light" : "dark";
+    try { localStorage.setItem(THEME_KEY, next); } catch (_) { /* 隐私模式忽略 */ }
+    applyTheme(next);
+  }
+
+  function initTheme() {
+    let stored = null;
+    try { stored = localStorage.getItem(THEME_KEY); } catch (_) { /* 隐私模式忽略 */ }
+    applyTheme(stored || systemTheme());
+    if (window.matchMedia) {
+      try {
+        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+          let s = null;
+          try { s = localStorage.getItem(THEME_KEY); } catch (_) { /* 隐私模式忽略 */ }
+          if (!s) applyTheme(e.matches ? "dark" : "light");
+        });
+      } catch (_) { /* 旧浏览器无 addEventListener */ }
+    }
+  }
+
   async function verifyAndConnect(key, remember) {
     const previous = state.apiKey;
     state.apiKey = key;
@@ -1144,7 +1384,7 @@
 
   async function loadAll(initialSystem) {
     if (initialSystem) applySystem(initialSystem);
-    const tasks = [loadDevice(), loadJobs(), loadApk(), loadServerInfo(), loadSettings()];
+    const tasks = [loadDevice(), loadJobs(), loadApk(), loadServerInfo(), loadSettings(), loadUsage()];
     // 进页面静默查一次镜像是否落后（走服务端 5 分钟缓存，不额外压 GitHub）
     setTimeout(() => checkServerUpdate(true), 2500);
     if (!initialSystem) tasks.push(loadSystem());
@@ -1153,6 +1393,30 @@
     if (firstError && results.every((r) => r.status === "rejected")) {
       throw firstError.reason;
     }
+  }
+
+  // ---- 用量统计卡（F-19）：GET /api/usage?days=N，估算口径 ----
+  async function loadUsage(days) {
+    days = Number(days) || state.usageDays || 30;
+    state.usageDays = days;
+    document.querySelectorAll(".seg [data-days]").forEach((b) => {
+      b.classList.toggle("active", Number(b.getAttribute("data-days")) === days);
+    });
+    try {
+      const data = await api("/api/usage?days=" + days);
+      renderUsage(data);
+    } catch (err) {
+      ["usageTasks", "usagePages", "usageColor", "usageMono"].forEach((id) => { $(id).textContent = "—"; });
+      $("usageNote").textContent = "读取失败：" + friendlyError(err);
+    }
+  }
+
+  function renderUsage(data) {
+    $("usageTasks").textContent = String((data && data.tasks) || 0);
+    $("usagePages").textContent = String((data && data.submitted_pages) || 0);
+    $("usageColor").textContent = String((data && data.color_tasks) || 0);
+    $("usageMono").textContent = String((data && data.mono_tasks) || 0);
+    $("usageNote").textContent = (data && data.note) ? "估算口径：" + data.note : "";
   }
 
   async function loadSystem(quiet) {
@@ -1296,6 +1560,7 @@
       const data = await api("/api/device/status" + (refresh ? "?refresh=1" : ""));
       renderDevice(data);
       loadInk();  // 墨量趋势独立加载，失败不影响设备状态展示
+      loadInkHistory();
       return data;
     } catch (err) {
       $("onlineText").textContent = "状态读取失败：" + friendlyError(err);
@@ -1352,6 +1617,102 @@
           : " · 未配置通知渠道");
   }
 
+  // ---- 墨量 7 天趋势（§13）：GET /api/ink/history?hours=168，手写 SVG 折线 ----
+  async function loadInkHistory() {
+    let data;
+    try {
+      data = await api("/api/ink/history?hours=168");
+    } catch (_) {
+      return;  // 读取失败保持隐藏，不影响墨量条展示
+    }
+    renderInkTrend(data);
+  }
+
+  function renderInkTrend(data) {
+    const box = $("inkTrend");
+    if (!box) return;
+    const series = (data && data.series) || {};
+    const labels = Array.isArray(data && data.labels) && data.labels.length ? data.labels : Object.keys(series);
+    const hours = (data && data.hours) || 168;
+    const th = (data && data.thresholds) || {};
+    const keys = labels.filter((l) => Array.isArray(series[l]) && series[l].length);
+    if (!keys.length) {
+      box.innerHTML = '<div class="trend-empty">暂无采样数据</div>';
+      box.classList.remove("hidden");
+      return;
+    }
+    const t1 = Date.now();
+    const t0 = t1 - hours * 3600 * 1000;
+    const W = 320, H = 118, padL = 4, padR = 4, padT = 6, padB = 18;
+    const iw = W - padL - padR, ih = H - padT - padB;
+    const x = (t) => padL + Math.max(0, Math.min(1, (t - t0) / (t1 - t0))) * iw;
+    const y = (p) => padT + (100 - Math.max(0, Math.min(100, p))) / 100 * ih;
+    const fmt = (t) => {
+      const d = new Date(t);
+      return (d.getMonth() + 1) + "/" + d.getDate() + " " +
+        String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    };
+    let svg = '<svg class="trend-svg" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="近 7 天墨量趋势">';
+    // SVG 属性不支持 var()，颜色一律走内联 style
+    [[th.low, "var(--warn)"], [th.critical, "var(--danger)"]].forEach(([p, c]) => {
+      if (p == null) return;
+      svg += '<line x1="' + padL + '" y1="' + y(p) + '" x2="' + (W - padR) + '" y2="' + y(p)
+        + '" style="stroke:' + c + ';stroke-opacity:.45" stroke-dasharray="3 4" stroke-width="1"/>';
+    });
+    keys.forEach((k) => {
+      const color = INK_COLORS[k] || "var(--accent)";
+      const pts = series[k].map((pt) => {
+        const d = parseDate(pt.at);
+        return d ? x(d.getTime()).toFixed(1) + "," + y(pt.percent).toFixed(1) : null;
+      }).filter(Boolean);
+      if (pts.length > 1) {
+        svg += '<polyline points="' + pts.join(" ") + '" style="fill:none;stroke:' + color
+          + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+      } else if (pts.length === 1) {
+        const pair = pts[0].split(",");
+        svg += '<circle cx="' + pair[0] + '" cy="' + pair[1] + '" r="2.4" style="fill:' + color + '"/>';
+      }
+    });
+    svg += '<text x="' + padL + '" y="' + (H - 4) + '" font-size="8.5" style="fill:var(--faint)">' + fmt(t0) + '</text>';
+    svg += '<text x="' + (W - padR) + '" y="' + (H - 4) + '" font-size="8.5" style="fill:var(--faint)" text-anchor="end">' + fmt(t1) + '</text>';
+    svg += '</svg>';
+    const keyNames = { C: "青", M: "品红", Y: "黄", K: "黑" };
+    const legend = keys.map((k) =>
+      '<span class="trend-key"><i style="background:' + (INK_COLORS[k] || "var(--accent)") + '"></i>'
+      + escapeHtml(keyNames[k] || k) + " " + escapeHtml(k) + "</span>"
+    ).join("");
+    let foot = "";
+    const usage = Array.isArray(data && data.usage) ? data.usage : [];
+    if (usage.length >= 2) {
+      const first = usage[0].total_pages, last = usage[usage.length - 1].total_pages;
+      if (typeof first === "number" && typeof last === "number" && last > first) {
+        foot = '<div class="trend-foot">期间设备累计打印约 ' + (last - first) + " 页</div>";
+      }
+    }
+    box.innerHTML = '<div class="trend-head"><span class="trend-title">近 7 天趋势</span>'
+      + '<span class="trend-keys">' + legend + "</span></div>" + svg + foot;
+    box.classList.remove("hidden");
+  }
+
+  // 立即采样：POST /api/monitor/poll，成功后刷新墨量显示
+  async function pollMonitor() {
+    const btn = $("pollInk");
+    btn.disabled = true;
+    try {
+      const res = await api("/api/monitor/poll", { method: "POST" });
+      if (res && res.available) {
+        toast("已采样 " + ((res.sampled || []).length) + " 色墨量", "ok");
+      } else {
+        toast("采样失败：" + ((res && res.error) || "设备未返回墨量"), "err");
+      }
+      await loadDevice();
+    } catch (err) {
+      toast("采样失败：" + friendlyError(err), "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function statusInfo(status) {
     return STATUS[status] || [status || "未知", ""];
   }
@@ -1369,8 +1730,19 @@
     list.innerHTML = state.jobs.map((job) => {
       const info = statusInfo(job.status);
       const meta = [typeLabel(job), (job.copies || 1) + " 份", job.printer || "默认打印机"].join(" · ");
+      let acts = "";
+      if (CANCELABLE.includes(job.status)) {
+        acts += '<button class="btn btn-ghost btn-xs btn-xs-danger" type="button" data-cancel="'
+          + escapeHtml(job.job_id) + '">取消</button>';
+      }
+      if (job.status === "unknown") {
+        acts += '<button class="btn btn-ghost btn-xs btn-xs-ok" type="button" data-confirm="completed" data-id="'
+          + escapeHtml(job.job_id) + '">标记完成</button>'
+          + '<button class="btn btn-ghost btn-xs" type="button" data-confirm="failed" data-id="'
+          + escapeHtml(job.job_id) + '">标记失败</button>';
+      }
       return (
-        '<button class="job-item" type="button" data-job="' + escapeHtml(job.job_id) + '">' +
+        '<div class="job-item" role="button" tabindex="0" data-job="' + escapeHtml(job.job_id) + '">' +
           '<span class="job-icon"><svg class="icon"><use href="#i-file"/></svg></span>' +
           '<span class="job-body">' +
             '<span class="job-top"><strong>' + escapeHtml(jobTitle(job)) + '</strong>' +
@@ -1379,14 +1751,64 @@
             '<span class="job-meta">' + escapeHtml(meta) + '</span>' +
             '<span class="job-time">' + escapeHtml(relativeTime(job.created_at)) +
               (job.error_code ? ' · ' + escapeHtml(job.error_code) : '') + '</span>' +
+            (acts ? '<span class="job-acts">' + acts + '</span>' : '') +
           '</span>' +
-          '<svg class="icon" style="color:#b2bccb;margin-top:4px"><use href="#i-chevron"/></svg>' +
-        '</button>'
+          '<svg class="icon job-chev"><use href="#i-chevron"/></svg>' +
+        '</div>'
       );
     }).join("");
     list.querySelectorAll("[data-job]").forEach((el) => {
-      el.addEventListener("click", () => openJob(el.getAttribute("data-job")));
+      const open = () => openJob(el.getAttribute("data-job"));
+      el.addEventListener("click", open);
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
+        }
+      });
     });
+    // 操作按钮阻止冒泡，避免误开任务详情
+    list.querySelectorAll("[data-cancel]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        cancelJob(el.getAttribute("data-cancel"));
+      });
+    });
+    list.querySelectorAll("[data-confirm]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        confirmJob(el.getAttribute("data-id"), el.getAttribute("data-confirm"));
+      });
+    });
+  }
+
+  // F-23 任务取消：DELETE /api/jobs/{id}
+  async function cancelJob(id) {
+    try {
+      await api("/api/jobs/" + encodeURIComponent(id), { method: "DELETE" });
+      toast("已请求取消，正在等待打印机响应", "ok");
+      await loadJobs(true);
+      if (!$("jobModal").classList.contains("hidden")) openJob(id);
+    } catch (err) {
+      if (err.status === 409) toast("任务已完结，无法取消", "err");
+      else toast("取消失败：" + friendlyError(err), "err");
+    }
+  }
+
+  // F-47 unknown 任务人工确认：POST /api/jobs/{id}/confirm
+  async function confirmJob(id, decision) {
+    try {
+      await api("/api/jobs/" + encodeURIComponent(id) + "/confirm", {
+        method: "POST",
+        body: JSON.stringify({ decision: decision, note: "" }),
+      });
+      toast(decision === "completed" ? "已标记为已完成" : "已标记为失败", "ok");
+      await loadJobs(true);
+      if (!$("jobModal").classList.contains("hidden")) openJob(id);
+    } catch (err) {
+      if (err.status === 409) toast("任务状态已变化，无法确认", "err");
+      else toast("操作失败：" + friendlyError(err), "err");
+    }
   }
 
   async function loadJobs(quiet) {
@@ -1658,6 +2080,16 @@
         }).join("")
       : '<div class="muted" style="font-size:12px">暂无事件记录</div>';
 
+    // 详情弹层操作：进行中可取消（F-23），unknown 可人工确认（F-47）
+    let actions = "";
+    if (CANCELABLE.includes(job.status)) {
+      actions += '<button class="btn btn-ghost" type="button" data-act="cancel">取消任务</button>';
+    }
+    if (job.status === "unknown") {
+      actions += '<button class="btn btn-ghost btn-xs-ok" type="button" data-act="completed">标记完成</button>'
+        + '<button class="btn btn-ghost" type="button" data-act="failed">标记失败</button>';
+    }
+
     $("jobDetail").innerHTML =
       '<div class="detail-grid">' +
         '<div class="detail-cell"><span>状态</span><strong><span class="status ' + info[1] + '">' + escapeHtml(info[0]) + '</span></strong></div>' +
@@ -1670,7 +2102,16 @@
       (job.error_message ? '<div class="notice danger" style="margin:0">' + escapeHtml(job.error_message) + '</div>' : '') +
       '<div class="detail-section"><h4>时间线</h4><div class="timeline">' + timeline + '</div></div>' +
       '<div class="detail-section"><h4>打印参数</h4><div class="code">' + escapeHtml(paramText) + '</div></div>' +
+      (actions ? '<div class="detail-actions">' + actions + '</div>' : '') +
       (job.download_url ? '<div><a class="btn btn-ghost" href="' + escapeHtml(job.download_url) + '">下载扫描文件</a></div>' : '');
+
+    $("jobDetail").querySelectorAll("[data-act]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const act = el.getAttribute("data-act");
+        if (act === "cancel") cancelJob(job.job_id);
+        else confirmJob(job.job_id, act);
+      });
+    });
   }
 
   function switchType(type) {
@@ -1683,6 +2124,7 @@
     $("pane-text").classList.toggle("hidden", type !== "text");
     $("pane-file").classList.toggle("hidden", type !== "file");
     $("pane-raw").classList.toggle("hidden", type !== "raw");
+    $("pane-batch").classList.toggle("hidden", type !== "batch");
     // 页码范围只对"文件打印"有意义：文字/ESC 字节没有页的概念
     const pr = $("pagerange");
     pr.disabled = type !== "file";
@@ -2036,6 +2478,92 @@
     }
   }
 
+  // ---- 批量打印（F-21）：多选 PDF → 合并为一份任务，不走预览 ----
+  function setBatchFiles(fileList) {
+    const all = Array.from(fileList || []);
+    const pdfs = all.filter((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
+    const skipped = all.length - pdfs.length;
+    if (skipped > 0) toast("已忽略 " + skipped + " 个非 PDF 文件", "err");
+    const input = $("batchFiles");
+    const reject = () => {
+      input.value = "";  // 清空以便重新选择同名文件能再次触发 change
+      renderBatchFiles();
+    };
+    if (!pdfs.length) {
+      state.batchFiles = [];
+      reject();
+      return;
+    }
+    if (pdfs.length > BATCH_MAX_FILES) {
+      toast("批量最多 " + BATCH_MAX_FILES + " 个文件，当前选择了 " + pdfs.length + " 个，请减少后重试", "err");
+      reject();
+      return;
+    }
+    const total = pdfs.reduce((s, f) => s + f.size, 0);
+    if (total > BATCH_MAX_TOTAL_MB * 1024 * 1024) {
+      toast("所选文件合计 " + (total / 1048576).toFixed(1) + " MB，超过 " + BATCH_MAX_TOTAL_MB + " MB 上限，请减少文件", "err");
+      reject();
+      return;
+    }
+    state.batchFiles = pdfs;
+    renderBatchFiles();
+  }
+
+  function renderBatchFiles() {
+    const list = $("batchList");
+    const summary = $("batchSummary");
+    const files = state.batchFiles || [];
+    if (!files.length) {
+      list.classList.add("hidden");
+      list.innerHTML = "";
+      summary.classList.add("hidden");
+      summary.textContent = "";
+      return;
+    }
+    list.innerHTML = files.map((f, i) =>
+      '<div class="batch-item"><span class="nm">' + (i + 1) + '. ' + escapeHtml(f.name)
+      + '</span><span class="sz">' + formatSize(f.size) + "</span></div>"
+    ).join("");
+    list.classList.remove("hidden");
+    const total = files.reduce((s, f) => s + f.size, 0);
+    summary.textContent = "共 " + files.length + " 个文件 · 合计 " + formatSize(total) + "，提交后按选择顺序合并";
+    summary.classList.remove("hidden");
+  }
+
+  async function submitBatch(label) {
+    const files = state.batchFiles || [];
+    if (!files.length) throw new Error("请先选择要批量打印的 PDF 文件");
+    label.textContent = "读取文件…";
+    const payloads = [];
+    for (const f of files) {
+      payloads.push({ filename: f.name, content: await fileToBase64(f) });
+    }
+    label.textContent = "提交中…";
+    const body = { files: payloads, mode: "skip_invalid" };
+    body.copies = Math.min(50, Math.max(1, Number($("copies").value) || 1));
+    const duplex = $("duplex").value, color = $("color").value, media = $("media").value;
+    if (duplex) body.duplex = duplex;
+    if (color) body.color_mode = color;
+    if (media) body.media_size = media;
+    const printer = $("printerName").textContent.trim();
+    if (printer && printer !== "—") body.printer = printer;
+    const headers = {};
+    if (window.crypto && crypto.randomUUID) headers["Idempotency-Key"] = crypto.randomUUID();
+    // 服务端 202：{job_id, batch_id, items:[{seq,filename,status,…}], item_counts:{merged,skipped_invalid,failed,total}}
+    const result = await api("/api/print/batch", { method: "POST", headers, body: JSON.stringify(body) });
+    const counts = result.item_counts || {};
+    const bad = (result.items || []).filter((it) => it.status && it.status !== "merged");
+    let summary = "批量任务已提交（" + shortId(result.job_id) + "）：合并 "
+      + (counts.merged || 0) + " 个文件";
+    if (bad.length) {
+      const names = bad.slice(0, 3).map((it) => cleanFilename(it.filename)).join("、");
+      summary += "；跳过/失败 " + bad.length + " 个（" + names + (bad.length > 3 ? " 等" : "") + "）";
+    }
+    setMsg(summary + "。可在右侧“最近任务”查看进度。", bad.length ? "info" : "ok");
+    toast("批量打印任务已提交" + (bad.length ? "，" + bad.length + " 个文件被跳过或失败" : ""), "ok");
+    await loadJobs(true);
+  }
+
   async function submitPrint() {
     const btn = $("submit");
     const label = $("submitLabel");
@@ -2048,6 +2576,11 @@
     btn.disabled = true;
     label.textContent = "提交中…";
     try {
+      // 批量打印：多文件合并为一个任务，不走预览协议
+      if (state.type === "batch") {
+        await submitBatch(label);
+        return;
+      }
       const body = { type: state.type, copies: Number($("copies").value) || 1 };
       if (state.type === "text") {
         const content = $("text").value;
@@ -2353,6 +2886,41 @@
       tab.addEventListener("click", () => switchType(tab.getAttribute("data-type")));
     });
 
+    // ---- 批量打印（F-21） ----
+    $("batchZone").addEventListener("click", () => $("batchFiles").click());
+    $("batchZone").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        $("batchFiles").click();
+      }
+    });
+    $("batchFiles").addEventListener("change", (e) => setBatchFiles(e.target.files));
+    ["dragenter", "dragover"].forEach((name) => {
+      $("batchZone").addEventListener(name, (e) => {
+        e.preventDefault();
+        $("batchZone").classList.add("dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((name) => {
+      $("batchZone").addEventListener(name, (e) => {
+        e.preventDefault();
+        $("batchZone").classList.remove("dragover");
+      });
+    });
+    $("batchZone").addEventListener("drop", (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length) setBatchFiles(files);
+    });
+
+    // ---- 用量统计周期切换（F-19） ----
+    document.querySelectorAll(".seg [data-days]").forEach((b) => {
+      b.addEventListener("click", () => loadUsage(Number(b.getAttribute("data-days"))));
+    });
+
+    // ---- 主题切换与墨水采样 ----
+    $("themeToggle").addEventListener("click", toggleTheme);
+    $("pollInk").addEventListener("click", pollMonitor);
+
     $("dropzone").addEventListener("click", () => $("file").click());
     $("dropzone").addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -2490,6 +3058,7 @@
   }
 
   bind();
+  initTheme();
   switchType(state.type);
   boot();
   // 每 5 分钟复查一次内置 APK 版本：镜像更新后无需手动刷新网页也能收到提示
