@@ -38,3 +38,9 @@ android/.idea/
 # 本地下载的 APK 不提交；内置进镜像的那份必须提交
 *.apk
 !apk/home-print.apk
+
+# 远程打印客户端打包产物（exe 太大不进库，源码与打包脚本照常提交）
+tools/remote-printer/build/
+tools/remote-printer/dist/
+tools/remote-printer/*.spec
+tools/remote-printer/.testdata/
