@@ -26,11 +26,12 @@ public class JobsActivity extends Activity {
     private ApiClient api;
     private ListView list;
     private TextView tvDetail, tvHint, tvEmpty;
-    private Button btnConfirmDone, btnConfirmFail;
+    private Button btnConfirmDone, btnConfirmFail, btnRetry;
     private JobAdapter adapter;
     private List<JSONObject> jobs = new ArrayList<>();
     private String selectedId;
     private String selectedStatus;
+    private boolean selectedRetryable;
     private Runnable refreshTask;
 
     @Override
@@ -51,6 +52,7 @@ public class JobsActivity extends Activity {
             if (pos >= jobs.size()) return;
             selectedId = jobs.get(pos).optString("job_id", "");
             selectedStatus = jobs.get(pos).optString("status", "");
+            selectedRetryable = false;
             updateConfirmButtons();
             tvHint.setText("已选中任务，可点击下方按钮取消");
             loadDetail(selectedId);
@@ -61,6 +63,9 @@ public class JobsActivity extends Activity {
         btnConfirmFail = findViewById(R.id.btn_confirm_fail);
         btnConfirmDone.setOnClickListener(v -> confirmSelected("completed"));
         btnConfirmFail.setOnClickListener(v -> confirmSelected("failed"));
+        // 失败任务一键重试：用原始文件重新提交，历史任务保留
+        btnRetry = findViewById(R.id.btn_retry);
+        btnRetry.setOnClickListener(v -> retrySelected());
         BottomBar.attach(this, R.id.bottom_nav_host, BottomBar.TAB_JOBS);
         refresh();
     }
@@ -189,24 +194,33 @@ public class JobsActivity extends Activity {
                         .append(" · 份数：").append(o.optInt("copies", 1))
                         .append("\n创建：").append(shortTime(o.optString("created_at", "")))
                         .append(" · 更新：").append(shortTime(o.optString("updated_at", "")));
-                if (o.has("error_code") && !o.optString("error_code").isEmpty()) {
-                    text.append("\n错误：").append(o.optString("error_code"))
-                            .append(" ").append(o.optString("error_message"));
+                String errMsg = o.optString("error_message", "");
+                if (!errMsg.isEmpty()) {
+                    text.append("\n\n失败原因：").append(errMsg);
                 }
                 JSONArray ev = o.optJSONArray("events");
                 if (ev != null && ev.length() > 0) {
-                    text.append("\n事件：");
-                    for (int i = 0; i < ev.length(); i++) {
+                    text.append("\n\n时间线：");
+                    // 服务端按最新在前返回，这里倒序还原成发生顺序
+                    for (int i = ev.length() - 1; i >= 0; i--) {
                         JSONObject e = ev.optJSONObject(i);
-                        text.append("\n  · ").append(shortTime(e.optString("created_at", "")))
-                                .append("  ").append(e.optString("event", ""));
+                        String stage = e.optString("stage", "");
+                        String label = stageLabel(stage, e.optString("status", ""));
+                        String msg = e.optString("message", "");
+                        text.append("\n  · ").append(shortTime(e.optString("at", "")))
+                                .append("  ").append(label);
+                        if (!msg.isEmpty() && !msg.equals(stage)) {
+                            text.append("：").append(msg);
+                        }
                     }
                 }
                 final String result = text.toString();
+                final boolean retryable = o.optBoolean("retryable", false);
                 main.post(() -> {
                     tvDetail.setText(result);
                     tvDetail.setTextColor(statusColorValue(status));
                     selectedStatus = status;
+                    selectedRetryable = retryable;
                     updateConfirmButtons();
                 });
             } catch (Exception e) {
@@ -253,6 +267,64 @@ public class JobsActivity extends Activity {
         btnConfirmFail.setVisibility(show ? View.VISIBLE : View.GONE);
         btnConfirmDone.setEnabled(true);
         btnConfirmFail.setEnabled(true);
+        boolean canRetry = selectedId != null && !selectedId.isEmpty() && selectedRetryable;
+        btnRetry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+        btnRetry.setEnabled(true);
+    }
+
+    /** 事件阶段 → 中文标签，未知阶段原样显示。 */
+    static String stageLabel(String stage, String status) {
+        if (status != null && status.length() > 0) {
+            switch (status) {
+                case "completed": return "打印完成";
+                case "failed": return "打印失败";
+                case "cancelled": return "已取消";
+                case "unknown": return "状态未知";
+                default: break;
+            }
+        }
+        if (stage == null) return "事件";
+        switch (stage) {
+            case "queued": return "已排队";
+            case "preparing": return "准备中";
+            case "submitted": return "已提交到打印队列";
+            case "printing": return "正在打印";
+            case "submit_failed": return "提交失败";
+            case "verify_failed": return "无法确认结果";
+            case "retry": return "重试创建";
+            case "cancel": return "已取消";
+            case "recover": return "重启恢复";
+            default: return stage;
+        }
+    }
+
+    /** POST /api/jobs/{id}/retry：用原始文件新建任务，成功后跳转到新任务详情。 */
+    private void retrySelected() {
+        if (selectedId == null || selectedId.isEmpty()) return;
+        final String oldId = selectedId;
+        btnRetry.setEnabled(false);
+        new Thread(() -> {
+            try {
+                JSONObject r = new JSONObject(api.request("/api/jobs/" + oldId + "/retry", "POST", null));
+                String newId = r.optString("job_id", "");
+                main.post(() -> {
+                    Toast.makeText(this, "已重新提交", Toast.LENGTH_SHORT).show();
+                    selectedId = newId;
+                    selectedStatus = null;
+                    selectedRetryable = false;
+                    updateConfirmButtons();
+                    refresh();
+                    if (!newId.isEmpty()) loadDetail(newId);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    btnRetry.setEnabled(true);
+                    String msg = String.valueOf(e.getMessage());
+                    Toast.makeText(this, msg.contains("409") ? "原始文件已被清理，无法重试，请重新上传"
+                            : "重试失败：" + msg, Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
     }
 
     /** POST /api/jobs/{id}/confirm，decision=completed|failed，成功后收起操作并刷新列表。 */

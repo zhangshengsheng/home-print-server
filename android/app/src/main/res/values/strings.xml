@@ -40,6 +40,7 @@
     <string name="submit">提交打印</string>
     <string name="refresh">刷新</string>
     <string name="cancel_job">取消任务</string>
+    <string name="retry_job">重新打印</string>
     <string name="loading">加载中…</string>
     <string name="not_configured">请先在设置中填写服务地址与密钥</string>
     <string name="quick_print">快捷打印</string>

@@ -137,6 +137,16 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- 失败任务一键重试：仅 failed/cancelled/unknown 的打印任务显示 -->
+    <Button
+        android:id="@+id/btn_retry"
+        style="@style/HPS.Button.Primary"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="@dimen/gap"
+        android:text="@string/retry_job"
+        android:visibility="gone" />
+
     <Button
         android:id="@+id/btn_cancel"
         style="@style/HPS.Button.Danger"
