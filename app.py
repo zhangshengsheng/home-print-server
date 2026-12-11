@@ -684,6 +684,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, self._job_detail(unquote(path[len("/api/jobs/"):])))
             if method == "DELETE" and path.startswith("/api/jobs/"):
                 return self._send(200, self._cancel_job(unquote(path[len("/api/jobs/"):])))
+            m = re.fullmatch(r"/api/jobs/([0-9a-f]+)/retry", path)
+            if method == "POST" and m:
+                return self._send(202, self._retry_job(m.group(1)))
             # F-47：unknown 任务人工修订（A-44）
             m = re.fullmatch(r"/api/jobs/([0-9a-f]+)/confirm", path)
             if method == "POST" and m:
@@ -1242,6 +1245,8 @@ class Handler(BaseHTTPRequestHandler):
             "error_message": job.get("error_message"),
             "client_reference": job.get("client_reference"),
             "callback_status": job.get("callback_status"),
+            "retryable": (job["type"] == "print"
+                          and job["status"] in ("failed", "cancelled", "unknown")),
             "params": params, "events": store.get_events(jid),
         }
         if job["type"] == "scan" and job["status"] == "completed":
@@ -1266,6 +1271,7 @@ class Handler(BaseHTTPRequestHandler):
                 "created_at": j["created_at"], "updated_at": j["updated_at"],
                 "printer": j.get("printer"), "filename": j.get("filename"),
                 "copies": j.get("copies"), "error_code": j.get("error_code"),
+                "error_message": j.get("error_message"),
             } for j in jobs],
             "next_cursor": jobs[-1]["created_at"] if len(jobs) >= limit else None,
         }
@@ -1277,6 +1283,66 @@ class Handler(BaseHTTPRequestHandler):
         if result == "cannot_cancel":
             raise invalid_job_state("任务已处于终态，不能取消")
         return {"job_id": jid, "cancel_result": result, "status_url": f"/api/jobs/{jid}"}
+
+    def _retry_job(self, jid: str) -> dict:
+        """失败任务一键重试：用原始文件新建一个任务，历史任务保持原样可追溯。"""
+        job = store.get_job(jid)
+        if not job:
+            raise job_not_found(jid)
+        if job["type"] != "print":
+            raise invalid_job_state("仅打印任务支持重试")
+        if job["status"] not in ("failed", "cancelled", "unknown"):
+            raise invalid_job_state("只有失败、已取消或状态未知的任务可以重试")
+
+        # 优先用原始上传文件；已被清理时退回打印文件备份（保留期见设置页 keep_days）
+        source = None
+        upload = Path(job.get("file_path") or "")
+        if upload.is_file():
+            source = upload
+        else:
+            items = (archive.list(limit=1, job_id=jid) or {}).get("items") or []
+            if items and items[0].get("exists"):
+                raw = Path(items[0]["stored_path"])
+                candidate = raw if raw.is_absolute() else config.BACKUPS_DIR / raw
+                if candidate.is_file():
+                    source = candidate
+        if source is None:
+            raise ApiError(409, "source_missing",
+                           "原始文件已被清理，无法重试；请重新上传该文件后再打印")
+
+        data = source.read_bytes()
+        try:
+            params = json.loads(job.get("params_json") or "{}")
+        except (ValueError, TypeError):
+            params = {}
+        filename = security.sanitize_filename(job.get("filename") or source.name, "retry.pdf")
+        security.check_storage()
+        new_id = secrets.token_hex(8)
+        target = config.UPLOADS_DIR / f"{secrets.token_hex(12)}_{filename}"
+        target.write_bytes(data)
+        store.create_job({
+            "job_id": new_id,
+            "type": "print",
+            "status": "queued",
+            "status_source": "api",
+            "stage": "queued",
+            "printer": job.get("printer") or config.PRINTER_NAME,
+            "filename": target.name,
+            "file_path": str(target),
+            "file_sha256": hashlib.sha256(data).hexdigest(),
+            "file_size": len(data),
+            "file_type": job.get("file_type") or "file",
+            "copies": job.get("copies") or 1,
+            "params_json": params,
+            "client_reference": f"retry-of:{jid}"[:200],
+        })
+        store.add_event(new_id, "retry", f"由失败任务 {jid} 重试创建")
+        archive.save(target, filename=filename, job_id=new_id,
+                     file_type=job.get("file_type") or "file",
+                     pages=params.get("page_count"), printer=job.get("printer") or "")
+        log(f"任务 {new_id} 由 {jid} 重试创建（源: {source}）")
+        return {"job_id": new_id, "retry_of": jid, "status": "queued",
+                "status_url": f"/api/jobs/{new_id}"}
 
     def _confirm_job(self, jid: str) -> dict:
         """F-47：把 unknown 任务人工修订为 completed / failed（仅 unknown 可修订）。"""

@@ -16,6 +16,7 @@ import preview
 import printer
 import security
 import settings
+from errors import ApiError
 from store import JobStore, TERMINAL_STATES
 
 log = lambda msg: print(f"[WORKER] {msg}", flush=True)
@@ -181,8 +182,23 @@ class WorkerManager:
 
         allow_fallback = bool(params.get("allow_fallback", False))
         # 提交给 CUPS
-        result = printer.print_file(path, printer_name, int(job.get("copies") or 1), params,
-                                    allow_fallback=allow_fallback)
+        try:
+            result = printer.print_file(path, printer_name, int(job.get("copies") or 1), params,
+                                        allow_fallback=allow_fallback)
+        except ApiError as e:
+            # 提交阶段失败：把 CUPS 的原始报错完整落到任务上，任务详情与日志都能直接看到
+            details = e.details if isinstance(e.details, dict) else {}
+            detail = str(details.get("detail") or "").strip()
+            self.store.add_event(jid, "submit_failed",
+                                 (detail or e.message)[:2000])
+            self.store.set_status(
+                jid, "failed", stage="submit", source="cups",
+                error_code="print_backend_rejected",
+                error_message=(e.message or "打印队列拒绝任务")[:1000],
+                force=True,
+            )
+            log(f"任务 {jid} 提交失败: {e.message} | 详情: {detail[:300]}")
+            return
         backend_id = result["backend_job_id"]
 
         if self._cancelled(jid):
@@ -214,10 +230,15 @@ class WorkerManager:
             if state == "printing":
                 self.store.set_status(jid, "printing", stage="printing", source="cups")
             if state == "unknown":
+                self.store.add_event(
+                    jid, "verify_failed",
+                    f"CUPS 中查不到后端任务 {backend_id}（既不在活动队列也不在完成列表）；"
+                    "可能打印队列被清空或任务被后端中止，无法确认实际出纸结果")
                 self.store.set_status(
                     jid, "unknown", stage="verify", source="cups",
                     error_code="backend_state_unknown",
-                    error_message="后端任务已不在活动队列，无法确认实际出纸结果",
+                    error_message=f"后端任务 {backend_id} 已不在活动队列，无法确认实际出纸结果；"
+                                  "确认未出纸后可直接重试",
                     force=True,
                 )
                 return

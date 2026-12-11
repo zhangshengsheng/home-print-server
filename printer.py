@@ -269,7 +269,14 @@ def print_file(path: str, printer: str, copies: int, params: dict, *, allow_fall
     cmd += opts + [path]
     p = _run(cmd, timeout=config.PRINT_TIMEOUT_SECONDS)
     if p.returncode != 0:
-        raise internal_error("打印后端拒绝任务", {"detail": (p.stderr or p.stdout or "").strip()[:500]})
+        # CUPS 拒绝任务时 stderr 才是有用信息（如 "lp: Error - The printer or class does not exist."），
+        # 必须原样带进错误信息，否则用户只看到"后端拒绝"无从下手
+        detail = (p.stderr or p.stdout or "").strip()
+        raise internal_error(
+            f"打印队列拒绝任务：{detail[:400]}" if detail else "打印队列拒绝任务（无返回信息）",
+            {"detail": detail[:2000], "returncode": p.returncode,
+             "options": opts, "printer": printer},
+        )
     return {
         "backend_job_id": get_backend_job_id(p.stdout),
         "output": p.stdout.strip()[:500],

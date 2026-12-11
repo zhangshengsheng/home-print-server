@@ -1938,6 +1938,24 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
     });
   }
 
+  // 失败任务重试：POST /api/jobs/{id}/retry，用原始文件新建一个任务
+  async function retryJob(id, btn) {
+    const original = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
+    try {
+      const d = await api("/api/jobs/" + encodeURIComponent(id) + "/retry", { method: "POST" });
+      toast("已重新提交，任务 " + shortId(d.job_id), "ok");
+      await loadJobs(true);
+      if (!$("jobModal").classList.contains("hidden")) closeModal("jobModal");
+      setTimeout(() => openJob(d.job_id), 300);
+    } catch (err) {
+      if (err.status === 409) toast("原始文件已被清理，无法重试，请重新上传", "err");
+      else toast("重试失败：" + friendlyError(err), "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = original; }
+    }
+  }
+
   // F-23 任务取消：DELETE /api/jobs/{id}
   async function cancelJob(id) {
     try {
@@ -2212,6 +2230,13 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
         }).join("\n")
       : "无额外参数";
 
+    // 新增阶段的中文名（提交失败/结果无法确认/重试创建）
+    const STAGE_TEXT = {
+      submit_failed: "提交失败",
+      verify_failed: "无法确认结果",
+      retry: "重试创建",
+    };
+
     function eventDetail(e) {
       const message = String(e.message || "").trim();
       const map = {
@@ -2228,7 +2253,7 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
     const events = Array.isArray(job.events) ? job.events.slice().reverse() : [];
     const timeline = events.length
       ? events.map((e) => {
-          const label = EVENT_LABELS[e.status] || STAGE_LABELS[e.stage] || e.stage || "事件";
+          const label = EVENT_LABELS[e.status] || STAGE_LABELS[e.stage] || STAGE_TEXT[e.stage] || e.stage || "事件";
           const detail = eventDetail(e);
           return '<div class="event"><span class="dot"></span><div><strong>' +
             escapeHtml(label) + '</strong><span>' + escapeHtml(dateTime(e.at || e.created_at)) +
@@ -2236,10 +2261,13 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
         }).join("")
       : '<div class="muted" style="font-size:12px">暂无事件记录</div>';
 
-    // 详情弹层操作：进行中可取消（F-23），unknown 可人工确认（F-47）
+    // 详情弹层操作：进行中可取消（F-23），unknown 可人工确认（F-47），失败可重试
     let actions = "";
     if (CANCELABLE.includes(job.status)) {
       actions += '<button class="btn btn-ghost" type="button" data-act="cancel">取消任务</button>';
+    }
+    if (job.retryable) {
+      actions += '<button class="btn" type="button" data-act="retry">重新打印</button>';
     }
     if (job.status === "unknown") {
       actions += '<button class="btn btn-ghost btn-xs-ok" type="button" data-act="completed">标记完成</button>'
@@ -2265,6 +2293,7 @@ try{document.documentElement.setAttribute("data-theme",localStorage.getItem("hom
       el.addEventListener("click", () => {
         const act = el.getAttribute("data-act");
         if (act === "cancel") cancelJob(job.job_id);
+        else if (act === "retry") retryJob(job.job_id, el);
         else confirmJob(job.job_id, act);
       });
     });
