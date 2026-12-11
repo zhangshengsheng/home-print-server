@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import archive
 import backup
@@ -349,6 +349,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_response(self, code, message=None):
+        # 记录"响应已开始发送"：中途异常时不能再补发第二个状态行（会污染连接）
+        self._response_started = True
+        super().send_response(code, message)
+
+    @staticmethod
+    def _content_disposition(disposition: str, filename: str) -> str:
+        """RFC 6266/5987：HTTP 头只允许 latin-1，非 ASCII 文件名必须用 filename* 编码，
+        否则 send_header 会抛 UnicodeEncodeError，下载/预览直接失败。"""
+        name = str(filename)
+        ascii_name = (name.encode("ascii", "replace").decode("ascii")
+                      .replace("\\", "_").replace('"', "_").replace("\r", "").replace("\n", ""))
+        quoted = quote(name, safe="")
+        return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{quoted}'
+
     def _send_binary(self, data: bytes, mime: str,
                      filename: str = "", inline: bool = True, cache_seconds: int = 0):
         self.send_response(200)
@@ -357,7 +372,8 @@ class Handler(BaseHTTPRequestHandler):
         if filename:
             disposition = "inline" if inline else "attachment"
             self.send_header("Content-Disposition",
-                             f'{disposition}; filename="{security.sanitize_filename(filename)}"')
+                             self._content_disposition(
+                                 disposition, security.sanitize_filename(filename)))
         self.send_header("X-Content-Type-Options", "nosniff")
         if cache_seconds > 0:
             # 预览内容不可变（preview_id 绑定一个文件），可放心短缓存
@@ -373,7 +389,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Disposition",
-                         f'attachment; filename="{security.sanitize_filename(filename)}"')
+                         self._content_disposition("attachment",
+                                                   security.sanitize_filename(filename)))
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -507,6 +524,7 @@ class Handler(BaseHTTPRequestHandler):
         return {"ok": True}
 
     def _handle(self, method: str):
+        self._response_started = False  # 每个请求独立判断是否已开始发送响应
         parsed = urlparse(self.path)
         path, query = parsed.path, parse_qs(parsed.query)
         rid = self._request_id()
@@ -711,17 +729,22 @@ class Handler(BaseHTTPRequestHandler):
                                                                 refresh="refresh=1" in query))
             raise ApiError(404, "not_found", "接口不存在")
         except ApiError as e:
-            headers = []
-            if e.http_status == 429:
-                retry_after = 60
-                details = e.details if isinstance(e.details, dict) else {}
-                if details.get("retry_after_seconds"):
-                    retry_after = int(details["retry_after_seconds"])
-                headers.append(("Retry-After", str(retry_after)))
-            self._send(e.http_status, e.to_dict(rid), extra_headers=headers)
+            if getattr(self, "_response_started", False):
+                # 响应头已发出（如下载中途出错），再发第二个状态行会污染连接，只能断开
+                log(f"[{rid}] 响应中途失败，丢弃错误响应: {e.message}")
+            else:
+                headers = []
+                if e.http_status == 429:
+                    retry_after = 60
+                    details = e.details if isinstance(e.details, dict) else {}
+                    if details.get("retry_after_seconds"):
+                        retry_after = int(details["retry_after_seconds"])
+                    headers.append(("Retry-After", str(retry_after)))
+                self._send(e.http_status, e.to_dict(rid), extra_headers=headers)
         except Exception as e:
             log(f"[{rid}] 未处理异常: {type(e).__name__}: {e}")
-            self._send(500, internal_error().to_dict(rid))
+            if not getattr(self, "_response_started", False):
+                self._send(500, internal_error().to_dict(rid))
 
     def do_GET(self):
         self._handle("GET")

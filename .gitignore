@@ -44,3 +44,4 @@ tools/remote-printer/build/
 tools/remote-printer/dist/
 tools/remote-printer/*.spec
 tools/remote-printer/.testdata/
+tools/remote-printer/*.zip
